@@ -12,9 +12,10 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/db"
 	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
 	"github.com/BetterGuests/BetterGuests-Server/internal/auth"
-	"github.com/BetterGuests/BetterGuests-Server/internal/listings"
 	"github.com/BetterGuests/BetterGuests-Server/internal/logging"
-	"github.com/BetterGuests/BetterGuests-Server/internal/reviews"
+	"github.com/BetterGuests/BetterGuests-Server/internal/notifications"
+	"github.com/BetterGuests/BetterGuests-Server/internal/payments"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func main() {
@@ -44,34 +45,75 @@ func run() error {
 	}
 	defer pool.Close()
 
+	// SECURITY.md: "Monitor slow queries and connection usage". Slow
+	// individual queries are logged by db.SlowQueryTracer (wired in
+	// db.Open); this covers the complementary concern of the pool as a
+	// whole slowly running out of connections.
+	go logPoolStatsPeriodically(pool)
+
 	// S E R V E R
 
 	origins, err := allowedOrigins()
 	if err != nil {
 		return fmt.Errorf("CORS configuration: %w", err)
 	}
-	firebaseConfig, err := auth.ConfigFromEnv()
+	clerkConfig, err := auth.ConfigFromEnv()
 	if err != nil {
-		return fmt.Errorf("firebase configuration: %w", err)
+		return fmt.Errorf("clerk configuration: %w", err)
 	}
-	firebaseVerifier, err := auth.NewFirebaseTokenVerifier(ctx, firebaseConfig)
+	clerkVerifier, err := auth.NewClerkTokenVerifier(clerkConfig)
 	if err != nil {
-		return fmt.Errorf("firebase configuration: %w", err)
+		return fmt.Errorf("clerk configuration: %w", err)
 	}
+	paymentsConfig, err := payments.ConfigFromEnv()
+	if err != nil {
+		return fmt.Errorf("stripe configuration: %w", err)
+	}
+	notificationsConfig, err := notifications.ConfigFromEnv()
+	if err != nil {
+		return fmt.Errorf("resend configuration: %w", err)
+	}
+
 	accountService := accounts.NewAccountService(accounts.NewPostgresAccountStore(pool))
-	authService := auth.NewAuthService(firebaseVerifier, accountService)
+	authService := auth.NewAuthService(clerkVerifier, accountService)
 	authenticator := auth.NewAuthenticator(authService)
-	listingHandler := listings.NewHTTPHandler(listings.NewListingService(listings.NewPostgresListingStore(pool)))
-	reviewHandler := reviews.NewHTTPHandler(reviews.NewService(reviews.NewPostgresStore(pool)))
+
+	emailSender := notifications.NewResendEmailSender(notificationsConfig)
+	stripeCheckout := payments.NewStripeCheckoutSessionCreator(paymentsConfig)
+	paymentService := payments.NewPaymentService(
+		stripeCheckout,
+		stripeCheckout,
+		payments.NewPostgresSubscriptionStore(pool),
+		payments.NewPostgresPurchaseStore(pool),
+		emailSender,
+		payments.MembershipPricing{
+			MonthlyPriceID: paymentsConfig.MembershipMonthlyPriceID,
+			YearlyPriceID:  paymentsConfig.MembershipYearlyPriceID,
+		},
+	)
+	paymentHandler := payments.NewHTTPHandler(paymentService, paymentsConfig.WebhookSecret)
+
 	api := http.NewServeMux()
-	api.HandleFunc("POST /api/v1/listings", listingHandler.CreateListing)
-	api.HandleFunc("POST /api/v1/reviews", reviewHandler.CreateReview)
-	server, err := createServer(routes(pool, origins, authenticator.Middleware(api)))
+	api.HandleFunc("POST /api/v1/checkout-sessions", paymentHandler.CreateCheckoutSession)
+
+	server, err := createServer(routes(pool, origins, paymentHandler.Webhook, paymentHandler.MembershipPrices, authenticator.Middleware(api)))
 	if err != nil {
 		return fmt.Errorf("server creation: %w", err)
 	}
 
 	return runServer(server)
+}
+
+// logPoolStatsPeriodically logs the database connection pool's stats on a
+// fixed interval for the life of the process. It never stops itself; the
+// process exiting is what stops it, which is fine for a log line with no
+// resource to release.
+func logPoolStatsPeriodically(pool *pgxpool.Pool) {
+	ticker := time.NewTicker(5 * time.Minute)
+	defer ticker.Stop()
+	for range ticker.C {
+		db.LogPoolStats(pool)
+	}
 }
 
 func allowedOrigins() ([]string, error) {

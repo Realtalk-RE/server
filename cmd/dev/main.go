@@ -20,8 +20,14 @@ var errUsage = errors.New("usage: go run ./cmd/dev {setup|migrate|migration-stat
 const (
 	testComposeFile          = "compose.test.yaml"
 	testComposeEnvFile       = "compose.test.env"
-	testDatabaseURL          = "postgres://betterguests_app:betterguests_app_test@127.0.0.1:55432/betterguests_test?sslmode=disable"
-	testMigrationDatabaseURL = "postgres://betterguests_migrator:betterguests_migrator_test@127.0.0.1:55432/betterguests_test?sslmode=disable"
+	testDatabaseURL          = "postgres://realtalk_app:realtalk_app_test@127.0.0.1:55432/realtalk_test?sslmode=disable"
+	testMigrationDatabaseURL = "postgres://realtalk_migrator:realtalk_migrator_test@127.0.0.1:55432/realtalk_test?sslmode=disable"
+	// testSuperuserDatabaseURL connects as the compose Postgres container's
+	// own superuser (see compose.test.yaml), the same role
+	// scripts/backup.sh and scripts/restore.sh must run as in production,
+	// since realtalk_app/realtalk_migrator both have NOBYPASSRLS. Only
+	// db/restore_integration_test.go uses this.
+	testSuperuserDatabaseURL = "postgres://postgres:local_test_admin@127.0.0.1:55432/realtalk_test?sslmode=disable"
 )
 
 func main() {
@@ -94,9 +100,9 @@ func test() (err error) {
 		"docker",
 		append(compose,
 			"exec", "-T", "postgres",
-			"psql", "--username", "postgres", "--dbname", "betterguests_test",
+			"psql", "--username", "postgres", "--dbname", "realtalk_test",
 			"--set", "ON_ERROR_STOP=1",
-			"--file", "/betterguests/db/test/001_local_roles.sql",
+			"--file", "/realtalk/db/test/001_local_roles.sql",
 		)...,
 	); err != nil {
 		return err
@@ -110,7 +116,9 @@ func test() (err error) {
 		"MIGRATION_DATABASE_URL":      testMigrationDatabaseURL,
 		"TEST_DATABASE_URL":           testDatabaseURL,
 		"TEST_MIGRATION_DATABASE_URL": testMigrationDatabaseURL,
-		"DB_EXPECTED_ROLE":            "betterguests_app",
+		"TEST_SUPERUSER_DATABASE_URL": testSuperuserDatabaseURL,
+		"DB_EXPECTED_ROLE":            "realtalk_app",
+		"DB_EXPECTED_MIGRATOR_ROLE":   "realtalk_migrator",
 	}
 	if err := executeWithOverrides(testEnv, "go", "run", "./cmd/migrate", "up"); err != nil {
 		return err

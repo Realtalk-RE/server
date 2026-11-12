@@ -24,6 +24,8 @@ func TestHealthIsIndependentOfDatabase(t *testing.T) {
 	handler := routes(
 		stubPinger{err: errors.New("database unavailable")},
 		[]string{"http://localhost:3000"},
+		nil,
+		nil,
 	)
 
 	handler.ServeHTTP(response, request)
@@ -56,6 +58,52 @@ func TestServerHasDefensiveTimeouts(t *testing.T) {
 	}
 }
 
+func TestRoutesSetSecurityHeaders(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "/health", nil)
+	response := httptest.NewRecorder()
+
+	routes(stubPinger{}, []string{"http://localhost:3000"}, nil, nil).ServeHTTP(response, request)
+
+	if response.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatal("expected routes() to set baseline security headers")
+	}
+}
+
+func TestRoutesRejectForwardedPlainHTTP(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "/health", nil)
+	request.Header.Set("X-Forwarded-Proto", "http")
+	response := httptest.NewRecorder()
+
+	routes(stubPinger{}, []string{"http://localhost:3000"}, nil, nil).ServeHTTP(response, request)
+
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("expected a request forwarded over plain HTTP to be rejected, got %d", response.Code)
+	}
+}
+
+func TestRoutesRateLimitPerClient(t *testing.T) {
+	handler := routes(stubPinger{}, []string{"http://localhost:3000"}, nil, nil)
+
+	for i := 0; i < 60; i++ {
+		request := httptest.NewRequest(http.MethodGet, "/health", nil)
+		request.RemoteAddr = "203.0.113.9:1234"
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("request %d: expected 200 within the limit, got %d", i, response.Code)
+		}
+	}
+
+	request := httptest.NewRequest(http.MethodGet, "/health", nil)
+	request.RemoteAddr = "203.0.113.9:1234"
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected the request past the limit to be rejected, got %d", response.Code)
+	}
+}
+
 func TestReadinessChecksDatabase(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -78,6 +126,8 @@ func TestReadinessChecksDatabase(t *testing.T) {
 			handler := routes(
 				stubPinger{err: test.pingError},
 				[]string{"http://localhost:3000"},
+				nil,
+				nil,
 			)
 
 			handler.ServeHTTP(response, request)

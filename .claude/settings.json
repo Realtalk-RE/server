@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node /Users/jasoncoawette/COET/Projects/RealTalk/.claude/hooks/enforce-go-server-architecture.cjs",
+            "timeout": 10,
+            "statusMessage": "Checking against the domain/service/store/http layout..."
+          }
+        ]
+      }
+    ]
+  }
+}

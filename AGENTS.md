@@ -22,12 +22,25 @@ file style unless the change is specifically about fixing that file.
 - `http.go` contains the `HTTPHandler` struct, its `NewHTTPHandler` constructor,
   and the endpoint methods. Middleware may use a role name (for example
   `Authenticator`) instead of `HTTPHandler`.
-- Shared infrastructure lives in packages such as `internal/auth` and
-  `internal/logging`. Infrastructure may depend on domain packages; domain
-  packages must not depend on infrastructure.
+- Shared infrastructure lives in packages such as `internal/auth`,
+  `internal/logging`, and `internal/middleware` (rate limiting, HTTPS
+  enforcement, panic recovery, security headers — cross-cutting HTTP
+  concerns that do not belong to any one domain). Infrastructure may depend
+  on domain packages; domain packages must not depend on infrastructure.
 - Tests live beside the code they test and use the `_test.go` suffix.
 - A package name must match its directory name. Never declare `package foo` in
   a directory called `bar`.
+- The four-file rule, the package-name-matches-directory rule, the
+  `Postgres<Domain>Store` naming, and the `Service`/`HTTPHandler` constructor
+  pairing below are enforced mechanically by a `PreToolUse` hook
+  (`.claude/hooks/enforce-go-server-architecture.cjs`, wired via
+  `.claude/settings.json`) for every file under `internal/<domain>/`.
+  `internal/logging` and `internal/middleware` are exempt, since they are
+  shared infrastructure rather than a domain package. The hook only catches
+  these mechanical cases — it can't tell whether a function is doing too
+  much or whether a value should have been a type; that is a code-review
+  judgment call, covered by the "Functional style" section below, not the
+  hook.
 
 ## Naming and constructors
 
@@ -41,13 +54,37 @@ file style unless the change is specifically about fixing that file.
   Name them for the capability the consumer needs: `Creator`, `Store`,
   `Provisioner`, `ListingCreator`.
 - Prefer small capability interfaces over large service interfaces.
-- Acronyms follow Go convention: `HTTPHandler`, `userID`, `firebaseUID`.
+- Acronyms follow Go convention: `HTTPHandler`, `userID`, `clerkUserID`.
+
+## Functional style
+
+- Keep each function doing one thing. If a function validates, transforms,
+  and persists, split it into three: a `validate<X>Input` that checks
+  shape, a step that transforms it, and the store call that persists it.
+- Treat inputs as immutable: build and return a new value from a
+  `validate<X>Input`-style function instead of mutating a parameter in
+  place. The caller's struct must never change out from under it.
+- Model domain concepts as types, not bare strings or ints. `CheckoutMode`,
+  `ListingStatus`, and `Amenity` live in `domain.go` as named types with a
+  closed set of constants, so an invalid value can never compile, let alone
+  reach the database. A new state, mode, or kind gets a type and constants in
+  `domain.go`, not a raw string compared inline in `service.go`.
+- Prefer pure functions for validation and transformation: the same input
+  always produces the same output, with no hidden I/O or shared mutable
+  state. Isolate side effects — database calls, HTTP, email, Stripe — in
+  `store.go` and the handful of service methods that call it.
+- Inject non-determinism as fields instead of calling it inline. `now func()
+  time.Time` and `newID func() uuid.UUID` on a service struct, defaulted to
+  `time.Now` and `uuid.New` in its constructor, is what makes
+  `CreateCheckoutSession` deterministic and testable without a mocking
+  framework — never call `time.Now()` or `uuid.New()` directly inside
+  use-case logic.
 
 ## Errors
 
 - Define sentinel errors as `var ErrX = errors.New("...")` and compare with
   `errors.Is`.
-- Wrap errors with context: `fmt.Errorf("insert listing: %w", err)`.
+- Wrap errors with context: `fmt.Errorf("insert subscription: %w", err)`.
 - Translate persistence-specific errors at the store boundary. Keep database
   details such as PostgreSQL error codes out of services and handlers.
 - Return user-safe messages from HTTP handlers. Log internal detail; do not put
@@ -69,7 +106,26 @@ file style unless the change is specifically about fixing that file.
 - Follow `db/migrations/README.md` for every table migration: `app` schema,
   UUID primary key, explicit constraints, indexes, forced row-level security,
   command-specific policies, explicit grants, and no elevated privileges.
+- The app and migrator role names are never literals in migration SQL. Write
+  `__APP_ROLE__`/`__MIGRATOR_ROLE__`; `cmd/migrate` renders every embedded
+  migration through `migrations.Rendered` (`db/migrations/embed.go`),
+  substituting the configured `DB_EXPECTED_ROLE`/`DB_EXPECTED_MIGRATOR_ROLE`
+  values before handing the SQL to Goose. `db/bootstrap/` and `db/test/` SQL
+  run through `psql` directly instead of Goose, so they take literal role
+  names supplied on the `psql` command line, not the placeholders.
 - Migrations are append-only. Fix a bad migration with a new migration.
+- Fetch a collection with one query (`WHERE id = ANY($1)` or a join), never
+  by looping a per-row query over results from an earlier query — that is an
+  N+1 query bug.
+- Every `List`-style query takes an explicit limit, capped server-side with
+  a `DefaultListLimit`/`MaxListLimit` pair, so a client can never force an
+  unbounded scan by passing a very large or missing limit.
+- A business rule that must hold across concurrent requests is enforced by
+  a database constraint, not a Go-level check-then-write — see
+  `app.accounts`'s `clerk_user_id` uniqueness constraint
+  (`db/migrations/00002_create_tables.sql`), which stops two concurrent
+  signups from ever claiming the same identity. A read in Go, however
+  careful, cannot see another transaction's uncommitted write.
 
 ## HTTP
 

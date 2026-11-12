@@ -1,0 +1,173 @@
+package payments
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+
+	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
+	"github.com/google/uuid"
+	stripewebhook "github.com/stripe/stripe-go/v84/webhook"
+)
+
+// maxWebhookBodyBytes bounds how large a Stripe webhook request body is
+// allowed to be. Stripe's own payloads are well under this.
+const maxWebhookBodyBytes = 1 << 20
+
+// CheckoutSessionCreatorService is the application capability the
+// create-checkout-session HTTP route needs.
+type CheckoutSessionCreatorService interface {
+	CreateCheckoutSession(ctx context.Context, accountID uuid.UUID, priceID string, mode CheckoutMode, idempotencyKey string) (string, error)
+}
+
+// WebhookEventHandler is the application capability the webhook HTTP route
+// needs.
+type WebhookEventHandler interface {
+	HandleWebhookEvent(ctx context.Context, event WebhookEvent) error
+}
+
+// MembershipPricingService is the application capability the
+// membership-prices HTTP route needs.
+type MembershipPricingService interface {
+	MembershipPrices(ctx context.Context) (MembershipPrices, error)
+}
+
+// HTTPHandler owns the HTTP-facing payment routes.
+type HTTPHandler struct {
+	checkout      CheckoutSessionCreatorService
+	webhooks      WebhookEventHandler
+	membership    MembershipPricingService
+	webhookSecret string
+}
+
+// NewHTTPHandler returns a handler backed by service. webhookSecret verifies
+// the Stripe-Signature header on incoming webhook requests.
+func NewHTTPHandler(service *PaymentService, webhookSecret string) *HTTPHandler {
+	return &HTTPHandler{checkout: service, webhooks: service, membership: service, webhookSecret: webhookSecret}
+}
+
+// CreateCheckoutSessionRequest is the JSON body accepted by POST
+// /api/v1/checkout-sessions.
+type CreateCheckoutSessionRequest struct {
+	PriceID string       `json:"price_id"`
+	Mode    CheckoutMode `json:"mode"`
+}
+
+// CreateCheckoutSession handles POST /api/v1/checkout-sessions. The
+// authenticated account is always the one the session is created for; a
+// client can never start a checkout on another account's behalf.
+func (handler *HTTPHandler) CreateCheckoutSession(w http.ResponseWriter, r *http.Request) {
+	accountID, ok := accounts.UserID(r.Context())
+	if !ok {
+		writePaymentError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+
+	var request CreateCheckoutSessionRequest
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil {
+		writePaymentError(w, http.StatusBadRequest, "invalid JSON request")
+		return
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		writePaymentError(w, http.StatusBadRequest, "request body must contain one JSON object")
+		return
+	}
+
+	// A client-supplied Idempotency-Key lets a retried request (e.g. a
+	// double-tapped "pay" button, or a client-side network retry) return the
+	// original checkout session instead of starting a second one.
+	url, err := handler.checkout.CreateCheckoutSession(r.Context(), accountID, request.PriceID, request.Mode, r.Header.Get("Idempotency-Key"))
+	if errors.Is(err, ErrInvalidCheckout) {
+		writePaymentError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err != nil {
+		slog.Error("Create checkout session", "error", err)
+		writePaymentError(w, http.StatusInternalServerError, "could not create checkout session")
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]string{"url": url})
+}
+
+// membershipPriceView is the JSON shape of a single Price in the
+// GET /api/v1/membership/prices response.
+type membershipPriceView struct {
+	PriceID    string `json:"price_id"`
+	UnitAmount int64  `json:"unit_amount"`
+	Currency   string `json:"currency"`
+	Interval   string `json:"interval"`
+}
+
+// MembershipPrices handles GET /api/v1/membership/prices. It is mounted
+// outside the Clerk-authenticated API mux: pricing is shown to signed-out
+// visitors deciding whether to sign up, not just existing accounts.
+func (handler *HTTPHandler) MembershipPrices(w http.ResponseWriter, r *http.Request) {
+	prices, err := handler.membership.MembershipPrices(r.Context())
+	if err != nil {
+		slog.Error("Fetch membership prices", "error", err)
+		writePaymentError(w, http.StatusInternalServerError, "could not load membership prices")
+		return
+	}
+
+	response := struct {
+		Monthly *membershipPriceView `json:"monthly"`
+		Yearly  *membershipPriceView `json:"yearly"`
+	}{
+		Monthly: toMembershipPriceView(prices.Monthly),
+		Yearly:  toMembershipPriceView(prices.Yearly),
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(response)
+}
+
+func toMembershipPriceView(price *Price) *membershipPriceView {
+	if price == nil {
+		return nil
+	}
+	return &membershipPriceView{
+		PriceID:    price.ID,
+		UnitAmount: price.UnitAmount,
+		Currency:   price.Currency,
+		Interval:   price.Interval,
+	}
+}
+
+// Webhook handles POST /api/v1/stripe/webhook. It is mounted outside the
+// Clerk-authenticated API mux: the caller is Stripe, not a signed-in user,
+// so the Stripe-Signature header is what proves the request is genuine.
+func (handler *HTTPHandler) Webhook(w http.ResponseWriter, r *http.Request) {
+	payload, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxWebhookBodyBytes))
+	if err != nil {
+		writePaymentError(w, http.StatusBadRequest, "could not read request body")
+		return
+	}
+
+	event, err := stripewebhook.ConstructEvent(payload, r.Header.Get("Stripe-Signature"), handler.webhookSecret)
+	if err != nil {
+		slog.Debug("Rejected Stripe webhook", "error", err)
+		writePaymentError(w, http.StatusBadRequest, "invalid webhook signature")
+		return
+	}
+
+	if err := handler.webhooks.HandleWebhookEvent(r.Context(), WebhookEvent{Type: string(event.Type), Raw: event.Data.Raw}); err != nil {
+		slog.Error("Handle Stripe webhook event", "type", event.Type, "error", err)
+		writePaymentError(w, http.StatusInternalServerError, "could not process webhook event")
+		return
+	}
+
+	w.WriteHeader(http.StatusOK)
+}
+
+func writePaymentError(w http.ResponseWriter, status int, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
+}
