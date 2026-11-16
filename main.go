@@ -169,7 +169,12 @@ func run() error {
 	}
 	keepZips := market.ZipFilter(zipPoints)
 	layerService := market.NewLayerService(zipPoints,
-		market.NewZillowZipRentSource(keepZips), market.NewZillowZipValueSource(keepZips))
+		market.NewZillowZipRentSource(keepZips), market.NewZillowZipValueSource(keepZips)).
+		WithFlood(market.NewFEMAFloodSource(""))
+	if crimeKey := os.Getenv("FBI_CRIME_API"); crimeKey != "" {
+		layerService.WithCrime(market.NewFBICrimeSource("", crimeKey))
+		go layerService.RunCrime(context.Background())
+	}
 	go layerService.Run(context.Background())
 	layerHandler := market.NewLayerHandler(layerService)
 
@@ -245,6 +250,7 @@ func run() error {
 	// Market data, public like the feed - the home page chart shows signed out.
 	apiRoot.HandleFunc("GET /api/v1/markets/{code}/rent", marketHandler.Rent)
 	apiRoot.HandleFunc("GET /api/v1/markets/{code}/layers", layerHandler.Layers)
+	apiRoot.HandleFunc("GET /api/v1/map/layers", layerHandler.Viewport)
 	apiRoot.HandleFunc("GET /api/v1/markets", profileHandler.List)
 	apiRoot.HandleFunc("GET /api/v1/markets/{code}", profileHandler.Get)
 	// Listings, public like the feed - the map shows signed out. Posting or

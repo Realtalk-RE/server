@@ -139,6 +139,7 @@ var layerDefs = []layerDef{
 type layerData struct {
 	rents  map[string][]Point
 	values map[string][]Point
+	index  map[string]layerIndex
 }
 
 // LayerService keeps the zip files in memory, refreshed in the background
@@ -147,6 +148,10 @@ type LayerService struct {
 	zips   []ZipPoint
 	rents  RentSource
 	values RentSource
+
+	flood      FloodSource
+	floodCache *floodCache
+	crime      *crimeStore
 
 	mu   sync.RWMutex
 	data layerData
@@ -194,6 +199,7 @@ func (service *LayerService) refresh(ctx context.Context) error {
 	if valueErr == nil {
 		service.data.values = values
 	}
+	service.data.index = buildIndexes(service.zips, service.data)
 	service.mu.Unlock()
 	return errors.Join(rentErr, valueErr)
 }
