@@ -82,8 +82,11 @@ func runServer(server *http.Server) error {
 // proving itself with a Stripe-Signature header instead. Go's ServeMux
 // resolves it ahead of the broader protected "/api/v1/" pattern because it
 // is the more specific match, regardless of registration order.
-func routes(database databasePinger, origins []string, stripeWebhook, membershipPrices http.HandlerFunc, protected ...http.Handler) http.Handler {
+func routes(database databasePinger, origins []string, stripeWebhook, membershipPrices, articlesFeed, liveStatus http.HandlerFunc, ownAuthRoutes map[string]http.Handler, protected ...http.Handler) http.Handler {
 	mux := http.NewServeMux()
+	for pattern, handler := range ownAuthRoutes {
+		mux.Handle(pattern, handler)
+	}
 	mux.HandleFunc("GET /health", health)
 	mux.HandleFunc("GET /ready", ready(database))
 	if stripeWebhook != nil {
@@ -91,6 +94,13 @@ func routes(database databasePinger, origins []string, stripeWebhook, membership
 	}
 	if membershipPrices != nil {
 		mux.HandleFunc("GET /api/v1/membership/prices", membershipPrices)
+	}
+	if articlesFeed != nil {
+		mux.HandleFunc("GET /api/v1/articles", articlesFeed)
+	}
+	// Public: the masthead's live banner asks this signed out too.
+	if liveStatus != nil {
+		mux.HandleFunc("GET /api/v1/live", liveStatus)
 	}
 	if len(protected) > 0 && protected[0] != nil {
 		mux.Handle("/api/v1/", protected[0])

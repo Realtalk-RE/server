@@ -30,24 +30,31 @@ func NewAuthService(verifier TokenVerifier, provisioner AccountProvisioner) *Aut
 // provisioning failures return the underlying error so callers can distinguish a
 // client problem from a server problem.
 func (service *AuthService) Authenticate(ctx context.Context, authorization string) (uuid.UUID, error) {
+	accountID, _, err := service.authenticate(ctx, authorization)
+	return accountID, err
+}
+
+// authenticate is Authenticate, also returning the verified Clerk user ID so
+// the middleware can put it on the request context.
+func (service *AuthService) authenticate(ctx context.Context, authorization string) (uuid.UUID, string, error) {
 	rawToken, err := bearerToken(authorization)
 	if err != nil {
-		return uuid.Nil, ErrUnauthenticated
+		return uuid.Nil, "", ErrUnauthenticated
 	}
 
 	identity, err := service.verifier.VerifyIDToken(ctx, rawToken)
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("%w: %v", ErrUnauthenticated, err)
+		return uuid.Nil, "", fmt.Errorf("%w: %v", ErrUnauthenticated, err)
 	}
 	if identity.UserID == "" {
-		return uuid.Nil, ErrUnauthenticated
+		return uuid.Nil, "", ErrUnauthenticated
 	}
 
 	accountID, err := service.provisioner.EnsureAccount(ctx, identity.UserID)
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("provision account: %w", err)
+		return uuid.Nil, "", fmt.Errorf("provision account: %w", err)
 	}
-	return accountID, nil
+	return accountID, identity.UserID, nil
 }
 
 func bearerToken(authorization string) (string, error) {

@@ -1,0 +1,42 @@
+[
+	{
+		"code": "PHX",
+		"plain": "Rents are flat to slightly down while prices dip. More homes are sitting longer, so sellers are cutting prices. Insurance and taxes kill most deals here, so run the real numbers before falling for a price cut.",
+		"property_tax_rate": null,
+		"property_tax_source": "",
+		"crime_per_1000": null,
+		"crime_source": ""
+	},
+	{
+		"code": "AUS",
+		"plain": "Lots of new apartments opened, so rents fell. Good for renters, hard for new landlords. Most homes here cost more each month than they rent for.",
+		"property_tax_rate": null,
+		"property_tax_source": "",
+		"crime_per_1000": null,
+		"crime_source": ""
+	},
+	{
+		"code": "DFW",
+		"plain": "Steady job growth keeps renters coming. Property taxes are high, so a home that looks cheap can still lose money every month.",
+		"property_tax_rate": null,
+		"property_tax_source": "",
+		"crime_per_1000": null,
+		"crime_source": ""
+	},
+	{
+		"code": "IND",
+		"plain": "Lower prices mean rent can cover the mortgage. Older homes need repairs, so save more for fixes than you would in a newer city.",
+		"property_tax_rate": null,
+		"property_tax_source": "",
+		"crime_per_1000": null,
+		"crime_source": ""
+	},
+	{
+		"code": "LAS",
+		"plain": "Rents held up better than prices. Watch HOA fees, which are common here and come out of your cash flow every month.",
+		"property_tax_rate": null,
+		"property_tax_source": "",
+		"crime_per_1000": null,
+		"crime_source": ""
+	}
+]

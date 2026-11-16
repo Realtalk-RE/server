@@ -9,6 +9,12 @@
             "command": "node /Users/jasoncoawette/COET/Projects/RealTalk/.claude/hooks/enforce-go-server-architecture.cjs",
             "timeout": 10,
             "statusMessage": "Checking against the domain/service/store/http layout..."
+          },
+          {
+            "type": "command",
+            "command": "node /Users/jasoncoawette/COET/Projects/RealTalk/.claude/hooks/ban-code-comments.cjs",
+            "timeout": 10,
+            "statusMessage": "Checking for code comments..."
           }
         ]
       }

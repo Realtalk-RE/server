@@ -3,18 +3,31 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"time"
 
 	"github.com/BetterGuests/BetterGuests-Server/db"
 	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
+	"github.com/BetterGuests/BetterGuests-Server/internal/articles"
 	"github.com/BetterGuests/BetterGuests-Server/internal/auth"
+	"github.com/BetterGuests/BetterGuests-Server/internal/dealpolls"
+	"github.com/BetterGuests/BetterGuests-Server/internal/editormcp"
+	"github.com/BetterGuests/BetterGuests-Server/internal/forums"
+	"github.com/BetterGuests/BetterGuests-Server/internal/landlord"
+	"github.com/BetterGuests/BetterGuests-Server/internal/listings"
+	"github.com/BetterGuests/BetterGuests-Server/internal/live"
 	"github.com/BetterGuests/BetterGuests-Server/internal/logging"
+	"github.com/BetterGuests/BetterGuests-Server/internal/market"
+	"github.com/BetterGuests/BetterGuests-Server/internal/metering"
 	"github.com/BetterGuests/BetterGuests-Server/internal/notifications"
 	"github.com/BetterGuests/BetterGuests-Server/internal/payments"
+	"github.com/BetterGuests/BetterGuests-Server/internal/podcasts"
+	"github.com/BetterGuests/BetterGuests-Server/internal/uploads"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -91,12 +104,158 @@ func run() error {
 			YearlyPriceID:  paymentsConfig.MembershipYearlyPriceID,
 		},
 	)
-	paymentHandler := payments.NewHTTPHandler(paymentService, paymentsConfig.WebhookSecret)
+	paymentHandler := payments.NewHTTPHandler(paymentService, paymentsConfig.WebhookSecret, origins)
+	paymentHandler.EnableBilling(payments.NewPostgresSubscriptionStore(pool), stripeCheckout, stripeCheckout)
+
+	// cmd/articles-worker writes articles; the api only reads them and lets
+	// reviewers change their status, so no Anthropic/feed dependencies are
+	// loaded here.
+	articleStore := articles.NewPostgresArticleStore(pool)
+	articlesHandler := articles.NewHTTPHandler(articleStore)
+	emailDirectory, err := auth.NewClerkEmailDirectory(clerkConfig)
+	if err != nil {
+		return fmt.Errorf("clerk email directory: %w", err)
+	}
+	editors := articles.NewEditors(articles.ReviewConfigFromEnv(), emailDirectory)
+	articlesHandler.EnableReview(articleStore, editors)
+
+	editorMCPRoutes, err := newEditorMCPRoutes(clerkConfig, articleStore, editors)
+	if err != nil {
+		return fmt.Errorf("editor mcp: %w", err)
+	}
+
+	meterHandler := metering.NewHTTPHandler(metering.NewService(
+		metering.NewPostgresStore(pool),
+		payments.SubscriptionMembership{Reader: payments.NewPostgresSubscriptionStore(pool)},
+	))
+
+	// The masthead's live banner: is the channel live on YouTube right now?
+	// YOUTUBE_API_KEY / YOUTUBE_CHANNEL_ID are optional; unset, it's never live.
+	liveHandler := live.NewHTTPHandler(live.NewLiveService(live.NewYouTubeVideoSource(live.ConfigFromEnv())))
+
+	// Monthly median rent per metro from Zillow's public ZORI file, cached
+	// in memory; warmed now so the first visitor doesn't wait on the download.
+	marketService := market.NewMarketService(market.NewZillowRentSource())
+	go marketService.Warm(context.Background())
+	marketHandler := market.NewHTTPHandler(marketService)
+
+	// Market profiles: the plain-English read (internal/market/profiles.json)
+	// plus median price (Zillow ZHVI) and median rent / rent growth (ZORI).
+	marketValues := market.NewMarketService(market.NewZillowValueSource())
+	go marketValues.Warm(context.Background())
+	marketProfiles, err := market.DefaultProfiles()
+	if err != nil {
+		return fmt.Errorf("market profiles: %w", err)
+	}
+	profileHandler := market.NewProfileHandler(market.NewProfileService(marketProfiles, marketService, marketValues))
+
+	// The map's info views (rent growth, median price) by zip, painted over
+	// each market's map area. The zip files refresh in the background every
+	// 12 h; a request never waits on a download.
+	zipPoints, err := market.DefaultZipPoints()
+	if err != nil {
+		return fmt.Errorf("zip centroids: %w", err)
+	}
+	keepZips := market.ZipFilter(zipPoints)
+	layerService := market.NewLayerService(zipPoints,
+		market.NewZillowZipRentSource(keepZips), market.NewZillowZipValueSource(keepZips))
+	go layerService.Run(context.Background())
+	layerHandler := market.NewLayerHandler(layerService)
+
+	// A member's first GET /me/profile assigns a unique handle from their
+	// verified email; they can rename it in Settings.
+	forumHandler := forums.NewHTTPHandler(
+		forums.NewForumService(forums.NewPostgresForumStore(pool)).WithPeople(emailDirectory),
+	)
+
+	// Homes for sale on the map: member-posted listings merged with RentCast's
+	// active listings. RENTCAST_API_KEY is optional; unset, only member
+	// listings show. Every listing links to where it's actually listed.
+	listingsHandler := listings.NewHTTPHandler(listings.NewService(
+		listings.NewRentCastSource(listings.ConfigFromEnv()),
+		listings.NewPostgresMemberStore(pool),
+	))
+
+	// Podcasts: the show list is internal/podcasts/shows.json; episodes come
+	// from each show's RSS feed, cached for an hour.
+	podcastShows, err := podcasts.DefaultShows()
+	if err != nil {
+		return fmt.Errorf("podcast shows: %w", err)
+	}
+	podcastHandler := podcasts.NewHTTPHandler(podcasts.NewService(podcastShows, podcasts.NewRSSReader()))
+
+	// Landlord tools: manager reviews, what members paid, shared deals.
+	landlordHandler := landlord.NewHTTPHandler(landlord.NewService(landlord.NewPostgresStore(pool)))
+
+	// "Would you buy this?" polls (/polls): members post a home, everyone
+	// votes Buy / Pass / Counter and may say why.
+	dealPollHandler := dealpolls.NewHTTPHandler(dealpolls.NewService(dealpolls.NewPostgresStore(pool)))
 
 	api := http.NewServeMux()
 	api.HandleFunc("POST /api/v1/checkout-sessions", paymentHandler.CreateCheckoutSession)
+	api.HandleFunc("GET /api/v1/me/billing", paymentHandler.Billing)
+	api.HandleFunc("POST /api/v1/billing-portal-sessions", paymentHandler.CreatePortalSession)
+	api.HandleFunc("POST /api/v1/meter", meterHandler.Use)
+	api.HandleFunc("GET /api/v1/review/articles", articlesHandler.ReviewQueue)
+	api.HandleFunc("PATCH /api/v1/review/articles/{id}", articlesHandler.Review)
+	api.HandleFunc("GET /api/v1/review/me", articlesHandler.Editor)
+	api.HandleFunc("PUT /api/v1/review/articles/{id}/content", articlesHandler.Edit)
+	api.HandleFunc("POST /api/v1/listings", listingsHandler.Create)
+	api.HandleFunc("DELETE /api/v1/listings/{id}", listingsHandler.Delete)
+	if err := mountUploads(api); err != nil {
+		return fmt.Errorf("uploads: %w", err)
+	}
+	forumHandler.Routes(api)
+	dealPollHandler.Routes(api)
+	landlordHandler.Routes(api)
 
-	server, err := createServer(routes(pool, origins, paymentHandler.Webhook, paymentHandler.MembershipPrices, authenticator.Middleware(api)))
+	// Forum reads are public (the feed is shown signed out, like articles)
+	// but still personalised when a session token is sent, so they sit in
+	// front of the required-auth mux behind optional authentication. The
+	// more specific GET patterns win over the "/" fallback.
+	forumReads := http.NewServeMux()
+	forumHandler.PublicRoutes(forumReads)
+	apiRoot := http.NewServeMux()
+	apiRoot.Handle("GET /api/v1/posts", authenticator.Optional(forumReads))
+	apiRoot.Handle("GET /api/v1/posts/{id}", authenticator.Optional(forumReads))
+	apiRoot.Handle("GET /api/v1/posts/{id}/replies", authenticator.Optional(forumReads))
+	apiRoot.Handle("GET /api/v1/profiles/{handle}", authenticator.Optional(forumReads))
+	// A story's discussion (N3b) is public the same way; posting a take goes
+	// through the required-auth mux like every other forum write.
+	apiRoot.Handle("GET /api/v1/articles/{slug}/replies", authenticator.Optional(forumReads))
+	// One article, public like the feed (GET /api/v1/articles itself is
+	// mounted in routes()).
+	apiRoot.HandleFunc("GET /api/v1/articles/{slug}", articlesHandler.Article)
+	// Market data, public like the feed - the home page chart shows signed out.
+	apiRoot.HandleFunc("GET /api/v1/markets/{code}/rent", marketHandler.Rent)
+	apiRoot.HandleFunc("GET /api/v1/markets/{code}/layers", layerHandler.Layers)
+	apiRoot.HandleFunc("GET /api/v1/markets", profileHandler.List)
+	apiRoot.HandleFunc("GET /api/v1/markets/{code}", profileHandler.Get)
+	// Listings, public like the feed - the map shows signed out. Posting or
+	// deleting one goes through the required-auth mux.
+	// Deal polls read like the forum: public, personalised when signed in.
+	dealPollReads := http.NewServeMux()
+	dealPollHandler.PublicRoutes(dealPollReads)
+	apiRoot.Handle("GET /api/v1/deal-polls", authenticator.Optional(dealPollReads))
+	apiRoot.Handle("GET /api/v1/deal-polls/{id}", authenticator.Optional(dealPollReads))
+	// Landlord tools read publicly; a signed-in viewer also sees their own
+	// review. A shared deal is readable by anyone holding its link.
+	landlordReads := http.NewServeMux()
+	landlordHandler.PublicRoutes(landlordReads)
+	apiRoot.Handle("GET /api/v1/managers", authenticator.Optional(landlordReads))
+	apiRoot.Handle("GET /api/v1/prices", landlordReads)
+	apiRoot.Handle("GET /api/v1/prices/{zip}", landlordReads)
+	apiRoot.Handle("GET /api/v1/shared-deals/{token}", landlordReads)
+	apiRoot.HandleFunc("GET /api/v1/podcasts", podcastHandler.List)
+	apiRoot.HandleFunc("GET /api/v1/podcasts/{show}/episodes", podcastHandler.Episodes)
+	// The channel's finished videos (home page rail), from the same YouTube
+	// check as the live banner.
+	apiRoot.HandleFunc("GET /api/v1/videos", liveHandler.Videos)
+	apiRoot.HandleFunc("GET /api/v1/listings", listingsHandler.List)
+	apiRoot.HandleFunc("GET /api/v1/listings/{id}", listingsHandler.Get)
+	apiRoot.Handle("/", authenticator.Middleware(api))
+
+	server, err := createServer(routes(pool, origins, paymentHandler.Webhook, paymentHandler.MembershipPrices, articlesHandler.Articles, liveHandler.Status, editorMCPRoutes, apiRoot))
 	if err != nil {
 		return fmt.Errorf("server creation: %w", err)
 	}
@@ -122,4 +281,59 @@ func allowedOrigins() ([]string, error) {
 		return nil, err
 	}
 	return origins, nil
+}
+
+func mountUploads(api *http.ServeMux) error {
+	config, err := uploads.ConfigFromEnv()
+	if errors.Is(err, uploads.ErrUploadsNotConfigured) {
+		slog.Info("Uploads disabled", "reason", err.Error())
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	presigner, err := uploads.NewS3Presigner(config)
+	if err != nil {
+		return err
+	}
+	handler := uploads.NewHTTPHandler(uploads.NewUploadService(presigner))
+	api.HandleFunc("POST /api/v1/uploads", handler.Create)
+	slog.Info("Uploads enabled", "bucket", config.Bucket)
+	return nil
+}
+
+func newEditorMCPRoutes(clerkConfig auth.ClerkConfig, store articles.EditorialStore, editors *articles.Editors) (map[string]http.Handler, error) {
+	config, err := editormcp.ConfigFromEnv(os.Getenv)
+	if errors.Is(err, editormcp.ErrMCPNotConfigured) {
+		slog.Info("Editor MCP disabled", "reason", err.Error())
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	verifier, err := auth.NewClerkOAuthVerifier(clerkConfig)
+	if err != nil {
+		return nil, err
+	}
+	handler := editormcp.NewHTTPHandler(
+		config,
+		editormcp.NewArticleToolsService(articles.NewEditorialService(store), config.SiteURL),
+		verifier,
+		editors,
+	)
+	resource, err := url.Parse(config.ResourceURL)
+	if err != nil {
+		return nil, fmt.Errorf("mcp resource url: %w", err)
+	}
+	metadata, err := url.Parse(editormcp.ResourceMetadataURL(config.ResourceURL))
+	if err != nil {
+		return nil, fmt.Errorf("mcp resource metadata url: %w", err)
+	}
+	slog.Info("Editor MCP enabled", "resource", config.ResourceURL, "authorization_server", config.AuthorizationServer)
+	mounted := map[string]http.Handler{
+		"/.well-known/oauth-protected-resource": http.HandlerFunc(handler.ProtectedResource),
+	}
+	mounted[metadata.Path] = http.HandlerFunc(handler.ProtectedResource)
+	mounted[resource.Path] = http.HandlerFunc(handler.ServeMCP)
+	return mounted, nil
 }

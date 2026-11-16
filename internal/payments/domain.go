@@ -52,11 +52,13 @@ type PurchaseStore interface {
 }
 
 // CheckoutSessionCreator creates a hosted Stripe Checkout Session and
-// returns its redirect URL. Its Stripe-backed implementation lives in
+// returns its redirect URL. returnBaseURL is the origin Stripe's success
+// and cancel (back) links send the browser to; empty means the configured
+// BASE_URL. Its Stripe-backed implementation lives in
 // store.go, named StripeCheckoutSessionCreator for symmetry with the
 // Postgres*Store naming convention.
 type CheckoutSessionCreator interface {
-	CreateCheckoutSession(ctx context.Context, accountID uuid.UUID, priceID string, mode CheckoutMode, idempotencyKey string) (string, error)
+	CreateCheckoutSession(ctx context.Context, accountID uuid.UUID, priceID string, mode CheckoutMode, idempotencyKey string, returnBaseURL string) (string, error)
 }
 
 // WebhookEvent is the subset of a verified Stripe webhook event the service

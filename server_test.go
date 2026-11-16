@@ -26,6 +26,9 @@ func TestHealthIsIndependentOfDatabase(t *testing.T) {
 		[]string{"http://localhost:3000"},
 		nil,
 		nil,
+		nil,
+		nil,
+		nil,
 	)
 
 	handler.ServeHTTP(response, request)
@@ -62,7 +65,7 @@ func TestRoutesSetSecurityHeaders(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/health", nil)
 	response := httptest.NewRecorder()
 
-	routes(stubPinger{}, []string{"http://localhost:3000"}, nil, nil).ServeHTTP(response, request)
+	routes(stubPinger{}, []string{"http://localhost:3000"}, nil, nil, nil, nil, nil).ServeHTTP(response, request)
 
 	if response.Header().Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatal("expected routes() to set baseline security headers")
@@ -74,7 +77,7 @@ func TestRoutesRejectForwardedPlainHTTP(t *testing.T) {
 	request.Header.Set("X-Forwarded-Proto", "http")
 	response := httptest.NewRecorder()
 
-	routes(stubPinger{}, []string{"http://localhost:3000"}, nil, nil).ServeHTTP(response, request)
+	routes(stubPinger{}, []string{"http://localhost:3000"}, nil, nil, nil, nil, nil).ServeHTTP(response, request)
 
 	if response.Code != http.StatusBadRequest {
 		t.Fatalf("expected a request forwarded over plain HTTP to be rejected, got %d", response.Code)
@@ -82,7 +85,7 @@ func TestRoutesRejectForwardedPlainHTTP(t *testing.T) {
 }
 
 func TestRoutesRateLimitPerClient(t *testing.T) {
-	handler := routes(stubPinger{}, []string{"http://localhost:3000"}, nil, nil)
+	handler := routes(stubPinger{}, []string{"http://localhost:3000"}, nil, nil, nil, nil, nil)
 
 	for i := 0; i < 60; i++ {
 		request := httptest.NewRequest(http.MethodGet, "/health", nil)
@@ -126,6 +129,9 @@ func TestReadinessChecksDatabase(t *testing.T) {
 			handler := routes(
 				stubPinger{err: test.pingError},
 				[]string{"http://localhost:3000"},
+				nil,
+				nil,
+				nil,
 				nil,
 				nil,
 			)

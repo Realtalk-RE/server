@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 
 	"github.com/BetterGuests/BetterGuests-Server/db/migrations"
@@ -25,7 +26,7 @@ import (
 )
 
 var (
-	errUsage                       = errors.New("usage: migrate <up|status|version>")
+	errUsage                       = errors.New("usage: migrate <up|up-to VERSION|status|version>")
 	errMissingDatabaseURL          = errors.New("MIGRATION_DATABASE_URL is required")
 	errMissingExpectedRole         = errors.New("DB_EXPECTED_ROLE is required")
 	errMissingExpectedMigratorRole = errors.New("DB_EXPECTED_MIGRATOR_ROLE is required")
@@ -47,12 +48,23 @@ func run() error {
 	// os.Args is the list of command-line arguments. os.Args[0] is always
 	// the program name itself, so os.Args[1] is the first real argument -
 	// e.g. "up" in `go run ./cmd/migrate up`.
-	if len(os.Args) != 2 {
+	if len(os.Args) < 2 {
 		return errUsage
 	}
 	command := os.Args[1]
-	if command != "up" && command != "status" && command != "version" {
-		return fmt.Errorf("unsupported migration command %q", command)
+	// up-to VERSION applies pending migrations through VERSION and stops,
+	// so one migration can ship ahead of a newer one still in review.
+	var targetVersion int64
+	switch {
+	case command == "up-to" && len(os.Args) == 3:
+		version, err := strconv.ParseInt(os.Args[2], 10, 64)
+		if err != nil || version < 1 {
+			return fmt.Errorf("invalid migration version %q", os.Args[2])
+		}
+		targetVersion = version
+	case (command == "up" || command == "status" || command == "version") && len(os.Args) == 2:
+	default:
+		return errUsage
 	}
 
 	databaseURL := os.Getenv("MIGRATION_DATABASE_URL")
@@ -121,6 +133,8 @@ func run() error {
 	switch command {
 	case "up":
 		return goose.UpContext(ctx, database, ".")
+	case "up-to":
+		return goose.UpToContext(ctx, database, ".", targetVersion)
 	case "status":
 		return goose.StatusContext(ctx, database, ".")
 	case "version":

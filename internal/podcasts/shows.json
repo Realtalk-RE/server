@@ -1,0 +1,34 @@
+[
+	{
+		"id": "rent-report",
+		"name": "The Rent Report",
+		"note": "Your markets in 10 minutes, every weekday.",
+		"tone": "blue",
+		"icon": "growth",
+		"feed_url": ""
+	},
+	{
+		"id": "first-door",
+		"name": "First Door",
+		"note": "New investors, real first deals, start to close.",
+		"tone": "teal",
+		"icon": "home",
+		"feed_url": ""
+	},
+	{
+		"id": "the-gap",
+		"name": "The Gap",
+		"note": "Deals that don’t cash flow, and why people buy them.",
+		"tone": "orange",
+		"icon": "cross",
+		"feed_url": ""
+	},
+	{
+		"id": "landlord-hours",
+		"name": "Landlord Hours",
+		"note": "Tenants, repairs and the calls nobody wants.",
+		"tone": "purple",
+		"icon": "clock",
+		"feed_url": ""
+	}
+]

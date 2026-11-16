@@ -63,3 +63,18 @@ func UserID(ctx context.Context) (uuid.UUID, bool) {
 	userID, ok := ctx.Value(userIDKey{}).(uuid.UUID)
 	return userID, ok && userID != uuid.Nil
 }
+
+type clerkUserIDKey struct{}
+
+// WithClerkUserID returns a copy of ctx carrying the verified Clerk user ID
+// the account was resolved from. Most handlers only need UserID; this is for
+// the few that ask Clerk about the person (their verified email addresses).
+func WithClerkUserID(ctx context.Context, clerkUserID string) context.Context {
+	return context.WithValue(ctx, clerkUserIDKey{}, clerkUserID)
+}
+
+// ClerkUserID returns the verified Clerk user ID stored in ctx, or false.
+func ClerkUserID(ctx context.Context) (string, bool) {
+	clerkUserID, ok := ctx.Value(clerkUserIDKey{}).(string)
+	return clerkUserID, ok && clerkUserID != ""
+}

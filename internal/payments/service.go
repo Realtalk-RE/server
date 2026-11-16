@@ -71,12 +71,16 @@ func NewPaymentService(
 // makes a client's retry of the same request return the original session
 // instead of creating a second one; an empty key gets one generated so a
 // network-level retry inside the Stripe SDK's own client is still safe.
+// returnBaseURL is the site origin the checkout's success and cancel links
+// return to (the web origin the user started from); empty falls back to the
+// configured BASE_URL.
 func (service *PaymentService) CreateCheckoutSession(
 	ctx context.Context,
 	accountID uuid.UUID,
 	priceID string,
 	mode CheckoutMode,
 	idempotencyKey string,
+	returnBaseURL string,
 ) (string, error) {
 	if priceID == "" {
 		return "", fmt.Errorf("%w: price_id is required", ErrInvalidCheckout)
@@ -93,7 +97,7 @@ func (service *PaymentService) CreateCheckoutSession(
 		idempotencyKey = service.newID().String()
 	}
 
-	return service.checkout.CreateCheckoutSession(ctx, accountID, priceID, mode, idempotencyKey)
+	return service.checkout.CreateCheckoutSession(ctx, accountID, priceID, mode, idempotencyKey, returnBaseURL)
 }
 
 func (service *PaymentService) hasMembershipAllowlist() bool {

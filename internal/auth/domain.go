@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -29,4 +30,10 @@ type TokenVerifier interface {
 // identity before a handler uses it.
 type AccountProvisioner interface {
 	EnsureAccount(ctx context.Context, clerkUserID string) (uuid.UUID, error)
+}
+
+type OAuthIdentity struct {
+	ClerkUserID string
+	Scopes      []string
+	ExpiresAt   time.Time
 }

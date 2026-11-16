@@ -15,7 +15,7 @@ type checkoutStub struct {
 	idempotencyKey string
 }
 
-func (stub *checkoutStub) CreateCheckoutSession(_ context.Context, _ uuid.UUID, _ string, _ CheckoutMode, idempotencyKey string) (string, error) {
+func (stub *checkoutStub) CreateCheckoutSession(_ context.Context, _ uuid.UUID, _ string, _ CheckoutMode, idempotencyKey string, _ string) (string, error) {
 	stub.idempotencyKey = idempotencyKey
 	return stub.url, stub.err
 }
@@ -78,7 +78,7 @@ func TestCreateCheckoutSessionRejectsInvalidInput(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if _, err := service.CreateCheckoutSession(context.Background(), uuid.New(), test.priceID, test.mode, ""); !errors.Is(err, ErrInvalidCheckout) {
+			if _, err := service.CreateCheckoutSession(context.Background(), uuid.New(), test.priceID, test.mode, "", ""); !errors.Is(err, ErrInvalidCheckout) {
 				t.Fatalf("expected ErrInvalidCheckout, got %v", err)
 			}
 		})
@@ -88,7 +88,7 @@ func TestCreateCheckoutSessionRejectsInvalidInput(t *testing.T) {
 func TestCreateCheckoutSessionReturnsURL(t *testing.T) {
 	service := NewPaymentService(&checkoutStub{url: "https://stripe.test/cs"}, nil, &subscriptionStoreStub{}, &purchaseStoreStub{}, nil, MembershipPricing{})
 
-	url, err := service.CreateCheckoutSession(context.Background(), uuid.New(), "price_123", CheckoutModeSubscription, "")
+	url, err := service.CreateCheckoutSession(context.Background(), uuid.New(), "price_123", CheckoutModeSubscription, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,11 +100,11 @@ func TestCreateCheckoutSessionReturnsURL(t *testing.T) {
 func TestCreateCheckoutSessionEnforcesSubscriptionPriceAllowlist(t *testing.T) {
 	service := NewPaymentService(&checkoutStub{url: "https://stripe.test/cs"}, nil, &subscriptionStoreStub{}, &purchaseStoreStub{}, nil, MembershipPricing{MonthlyPriceID: "price_monthly", YearlyPriceID: "price_yearly"})
 
-	if _, err := service.CreateCheckoutSession(context.Background(), uuid.New(), "price_other", CheckoutModeSubscription, ""); !errors.Is(err, ErrInvalidCheckout) {
+	if _, err := service.CreateCheckoutSession(context.Background(), uuid.New(), "price_other", CheckoutModeSubscription, "", ""); !errors.Is(err, ErrInvalidCheckout) {
 		t.Fatalf("expected ErrInvalidCheckout for a price outside the allowlist, got %v", err)
 	}
 
-	url, err := service.CreateCheckoutSession(context.Background(), uuid.New(), "price_yearly", CheckoutModeSubscription, "")
+	url, err := service.CreateCheckoutSession(context.Background(), uuid.New(), "price_yearly", CheckoutModeSubscription, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestCreateCheckoutSessionEnforcesSubscriptionPriceAllowlist(t *testing.T) {
 
 	// The allowlist only constrains subscription mode; one-time purchases
 	// are unaffected.
-	if _, err := service.CreateCheckoutSession(context.Background(), uuid.New(), "price_other", CheckoutModePayment, ""); err != nil {
+	if _, err := service.CreateCheckoutSession(context.Background(), uuid.New(), "price_other", CheckoutModePayment, "", ""); err != nil {
 		t.Fatalf("payment mode should not be constrained by the subscription allowlist, got %v", err)
 	}
 }
@@ -123,7 +123,7 @@ func TestCreateCheckoutSessionGeneratesIdempotencyKeyWhenAbsent(t *testing.T) {
 	checkout := &checkoutStub{url: "https://stripe.test/cs"}
 	service := NewPaymentService(checkout, nil, &subscriptionStoreStub{}, &purchaseStoreStub{}, nil, MembershipPricing{})
 
-	if _, err := service.CreateCheckoutSession(context.Background(), uuid.New(), "price_123", CheckoutModePayment, ""); err != nil {
+	if _, err := service.CreateCheckoutSession(context.Background(), uuid.New(), "price_123", CheckoutModePayment, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if checkout.idempotencyKey == "" {
@@ -135,7 +135,7 @@ func TestCreateCheckoutSessionPassesThroughCallerIdempotencyKey(t *testing.T) {
 	checkout := &checkoutStub{url: "https://stripe.test/cs"}
 	service := NewPaymentService(checkout, nil, &subscriptionStoreStub{}, &purchaseStoreStub{}, nil, MembershipPricing{})
 
-	if _, err := service.CreateCheckoutSession(context.Background(), uuid.New(), "price_123", CheckoutModePayment, "client-key-1"); err != nil {
+	if _, err := service.CreateCheckoutSession(context.Background(), uuid.New(), "price_123", CheckoutModePayment, "client-key-1", ""); err != nil {
 		t.Fatal(err)
 	}
 	if checkout.idempotencyKey != "client-key-1" {

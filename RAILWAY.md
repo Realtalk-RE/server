@@ -174,7 +174,45 @@ LIMIT <n>;` (bootstrap, not a migration, so it's a manual step like step 2).
   panics, authentication-service failures, and webhook-processing failures
   without this repo needing to integrate a specific alerting vendor's SDK.
 
-## 7. Rolling back
+## 7. The articles-worker service (cron)
+
+A third, optional Railway service runs `cmd/articles-worker`: it fetches the
+feeds in `ARTICLE_FEED_URLS`, rewrites any new items into RealTalk's own
+voice via Claude, and stores them as `pending_review`. It's a one-shot
+command, the same shape as the migrate service, not a long-running process
+- schedule it on a Railway cron trigger (e.g. hourly) the same way step 6
+already recommends a cron service for `scripts/backup.sh`.
+
+- **Build command:** `go build -o articles-worker ./cmd/articles-worker`
+- **Start command:** `./articles-worker`
+- **Restart policy:** Never - it exits 0 when done; the cron trigger is what
+  re-runs it, not a restart loop.
+- **Variables** (service-scoped):
+  - `DATABASE_URL` — the `realtalk_app` connection string (same role as the
+    api service; this worker only ever inserts/reads rows a normal API
+    request could, per `db/migrations/00004_articles.sql`'s RLS policies)
+  - `DB_EXPECTED_ROLE` — `realtalk_app`
+  - `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` — Claude credentials for the
+    rewrite step; `ANTHROPIC_WORKSPACE_ID` too if the key isn't scoped to a
+    workspace (the API rejects every request without it)
+  - `ARTICLE_FEED_URLS` — optional extra RSS/Atom feed URLs; the main list
+    is `internal/articles/sources.json`
+  - `X_BEARER_TOKEN` — X API token (paid tier) for the X list sources;
+    without it they're skipped
+  - `ARTICLE_MAX_PER_RUN` (default 30), `ARTICLE_MAX_AGE_HOURS` (default 72)
+
+Each run fetches every source, cleans links, drops ads/gossip/filings,
+off-topic items from broad sources and items older than the max age, keeps
+one report per story, then rewrites the newest up to the per-run cap. Run
+`go run ./cmd/articles-worker --dry-run` to see what it would rewrite without
+touching the database or calling Claude.
+
+New articles land as `pending_review` and are invisible to
+`GET /api/v1/articles` until promoted to `published` (a manual
+`UPDATE app.articles SET status = 'published' WHERE id = ...` today - there
+is no admin UI for this yet).
+
+## 8. Rolling back
 
 A bad deploy of the api service is a normal Railway rollback — redeploy the
 previous build. A bad migration is not: per `db/migrations/README.md`,

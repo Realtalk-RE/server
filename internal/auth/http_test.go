@@ -64,3 +64,57 @@ func TestMiddlewareReturnsServerErrorWhenProvisioningFails(t *testing.T) {
 		t.Fatalf("expected 500, got %d", response.Code)
 	}
 }
+
+func TestOptionalLetsAnonymousRequestsThrough(t *testing.T) {
+	authenticator := NewAuthenticator(NewAuthService(verifierStub{}, &provisionerStub{}))
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	response := httptest.NewRecorder()
+
+	authenticator.Optional(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := accounts.UserID(r.Context()); ok {
+			t.Fatal("anonymous request was given an identity")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})).ServeHTTP(response, request)
+
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("expected 204, got %d", response.Code)
+	}
+}
+
+func TestOptionalAuthenticatesWhenTokenPresent(t *testing.T) {
+	provisioner := &provisionerStub{accountID: uuid.New()}
+	authenticator := NewAuthenticator(NewAuthService(
+		verifierStub{identity: ClerkIdentity{UserID: "clerk-user"}},
+		provisioner,
+	))
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request.Header.Set("Authorization", "Bearer token")
+	response := httptest.NewRecorder()
+
+	authenticator.Optional(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if accountID, ok := accounts.UserID(r.Context()); !ok || accountID != provisioner.accountID {
+			t.Fatalf("unexpected account: %v %v", accountID, ok)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})).ServeHTTP(response, request)
+
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("expected 204, got %d", response.Code)
+	}
+}
+
+func TestOptionalRejectsInvalidToken(t *testing.T) {
+	authenticator := NewAuthenticator(NewAuthService(verifierStub{err: ErrUnauthenticated}, &provisionerStub{}))
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request.Header.Set("Authorization", "Bearer stale")
+	response := httptest.NewRecorder()
+
+	authenticator.Optional(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("request with an invalid token reached the handler")
+	})).ServeHTTP(response, request)
+
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", response.Code)
+	}
+}

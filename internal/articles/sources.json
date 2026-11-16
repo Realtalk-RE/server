@@ -1,0 +1,40 @@
+[
+	{
+		"name": "X list 85371037",
+		"kind": "x_list",
+		"url": "85371037",
+		"broad": true
+	},
+	{
+		"name": "X list 1420784720909058050",
+		"kind": "x_list",
+		"url": "1420784720909058050",
+		"broad": true
+	},
+	{
+		"name": "Google News: real estate (stands in for the Yahoo News search, which has no feed)",
+		"kind": "feed",
+		"url": "https://news.google.com/rss/search?q=%22real+estate%22+when:1d&hl=en-US&gl=US&ceid=US:en",
+		"broad": true
+	},
+	{
+		"name": "Bisnow (all sections; the site has no per-section feed)",
+		"kind": "feed",
+		"url": "https://www.bisnow.com/rss"
+	},
+	{
+		"name": "GlobeSt via Google News (globest.com blocks feed readers)",
+		"kind": "feed",
+		"url": "https://news.google.com/rss/search?q=site:globest.com+when:7d&hl=en-US&gl=US&ceid=US:en"
+	},
+	{
+		"name": "PERE via Google News (no feed of its own)",
+		"kind": "feed",
+		"url": "https://news.google.com/rss/search?q=site:pei-privaterealestate.com+when:7d&hl=en-US&gl=US&ceid=US:en"
+	},
+	{
+		"name": "The Real Deal via Google News (its feeds block readers)",
+		"kind": "feed",
+		"url": "https://news.google.com/rss/search?q=site:therealdeal.com+when:7d&hl=en-US&gl=US&ceid=US:en"
+	}
+]

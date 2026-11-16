@@ -82,7 +82,13 @@ func (creator *StripeCheckoutSessionCreator) CreateCheckoutSession(
 	priceID string,
 	mode CheckoutMode,
 	idempotencyKey string,
+	returnBaseURL string,
 ) (string, error) {
+	returnBase := strings.TrimRight(returnBaseURL, "/")
+	if returnBase == "" {
+		returnBase = creator.baseURL
+	}
+
 	metadata := map[string]string{
 		metadataAccountIDKey: accountID.String(),
 		metadataPriceIDKey:   priceID,
@@ -93,8 +99,8 @@ func (creator *StripeCheckoutSessionCreator) CreateCheckoutSession(
 		Mode:              stripe.String(string(mode)),
 		ClientReferenceID: stripe.String(accountID.String()),
 		Metadata:          metadata,
-		SuccessURL:        stripe.String(creator.baseURL + "/billing/success?session_id={CHECKOUT_SESSION_ID}"),
-		CancelURL:         stripe.String(creator.baseURL + "/billing/cancel"),
+		SuccessURL:        stripe.String(returnBase + "/billing/success?session_id={CHECKOUT_SESSION_ID}"),
+		CancelURL:         stripe.String(returnBase + "/billing/cancel"),
 		LineItems: []*stripe.CheckoutSessionCreateLineItemParams{
 			{Price: stripe.String(priceID), Quantity: stripe.Int64(1)},
 		},

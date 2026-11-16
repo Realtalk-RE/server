@@ -23,7 +23,7 @@ func NewAuthenticator(service *AuthService) *Authenticator {
 // exists, and stores the internal account ID on the request context.
 func (auth *Authenticator) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		accountID, err := auth.service.Authenticate(r.Context(), authorizationHeader(r))
+		accountID, clerkUserID, err := auth.service.authenticate(r.Context(), authorizationHeader(r))
 		switch {
 		case errors.Is(err, ErrUnauthenticated):
 			// Warn, not Debug: a rejected authentication attempt is exactly
@@ -44,7 +44,25 @@ func (auth *Authenticator) Middleware(next http.Handler) http.Handler {
 			return
 		}
 
-		next.ServeHTTP(w, r.WithContext(accounts.WithUserID(r.Context(), accountID)))
+		ctx := accounts.WithClerkUserID(accounts.WithUserID(r.Context(), accountID), clerkUserID)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+// Optional authenticates a request that carries a bearer token, exactly as
+// Middleware does, and lets a request without one through anonymously. It
+// fronts public reads that show a signed-in viewer their own state (their
+// reaction on a post, their vote in a poll). A token that is present but
+// invalid is still rejected, so a stale session is never silently treated
+// as signed out.
+func (auth *Authenticator) Optional(next http.Handler) http.Handler {
+	required := auth.Middleware(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if authorizationHeader(r) == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		required.ServeHTTP(w, r)
 	})
 }
 

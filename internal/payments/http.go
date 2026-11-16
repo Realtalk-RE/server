@@ -7,6 +7,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
 	"github.com/google/uuid"
@@ -20,7 +22,7 @@ const maxWebhookBodyBytes = 1 << 20
 // CheckoutSessionCreatorService is the application capability the
 // create-checkout-session HTTP route needs.
 type CheckoutSessionCreatorService interface {
-	CreateCheckoutSession(ctx context.Context, accountID uuid.UUID, priceID string, mode CheckoutMode, idempotencyKey string) (string, error)
+	CreateCheckoutSession(ctx context.Context, accountID uuid.UUID, priceID string, mode CheckoutMode, idempotencyKey string, returnBaseURL string) (string, error)
 }
 
 // WebhookEventHandler is the application capability the webhook HTTP route
@@ -41,12 +43,77 @@ type HTTPHandler struct {
 	webhooks      WebhookEventHandler
 	membership    MembershipPricingService
 	webhookSecret string
+
+	// allowedOrigins are the web origins a checkout may send the browser
+	// back to. Only a request Origin on this list is trusted as the
+	// success/cancel destination, so the route can't be used as an open
+	// redirect.
+	allowedOrigins map[string]struct{}
+
+	// defaultOrigin is where checkout returns when the request carries no
+	// trusted Origin/Referer. It is always one of allowedOrigins (the public
+	// web origin when there is one), never the API's own BASE_URL, which has
+	// no /billing pages.
+	defaultOrigin string
+
+	// Set by EnableBilling (billing.go); the billing routes 404 without them.
+	subscriptionReader SubscriptionReader
+	portal             PortalSessionCreator
+	prices             PriceFetcher
 }
 
 // NewHTTPHandler returns a handler backed by service. webhookSecret verifies
-// the Stripe-Signature header on incoming webhook requests.
-func NewHTTPHandler(service *PaymentService, webhookSecret string) *HTTPHandler {
-	return &HTTPHandler{checkout: service, webhooks: service, membership: service, webhookSecret: webhookSecret}
+// the Stripe-Signature header on incoming webhook requests. allowedOrigins
+// (the same list CORS uses) are the web origins Stripe Checkout may return
+// the browser to.
+func NewHTTPHandler(service *PaymentService, webhookSecret string, allowedOrigins []string) *HTTPHandler {
+	origins := make(map[string]struct{}, len(allowedOrigins))
+	for _, origin := range allowedOrigins {
+		origins[strings.TrimRight(origin, "/")] = struct{}{}
+	}
+	return &HTTPHandler{checkout: service, webhooks: service, membership: service, webhookSecret: webhookSecret, allowedOrigins: origins, defaultOrigin: defaultWebOrigin(allowedOrigins)}
+}
+
+// defaultWebOrigin picks the fallback return origin from the allowed list:
+// the first public https origin, else the first origin listed.
+func defaultWebOrigin(allowedOrigins []string) string {
+	first := ""
+	for _, origin := range allowedOrigins {
+		origin = strings.TrimRight(origin, "/")
+		if origin == "" {
+			continue
+		}
+		if first == "" {
+			first = origin
+		}
+		parsed, err := url.Parse(origin)
+		if err != nil {
+			continue
+		}
+		host := parsed.Hostname()
+		if parsed.Scheme == "https" && host != "localhost" && host != "127.0.0.1" {
+			return origin
+		}
+	}
+	return first
+}
+
+// returnOrigin picks the web origin Stripe Checkout's success and cancel
+// links should return to: the request's Origin header (or, failing that, the
+// origin of its Referer), but only when it is one of the allowed origins.
+// Anything else returns the default allowed web origin (see defaultWebOrigin).
+func (handler *HTTPHandler) returnOrigin(r *http.Request) string {
+	candidates := []string{r.Header.Get("Origin")}
+	if referer, err := url.Parse(r.Header.Get("Referer")); err == nil && referer.Scheme != "" && referer.Host != "" {
+		candidates = append(candidates, referer.Scheme+"://"+referer.Host)
+	}
+	for _, candidate := range candidates {
+		candidate = strings.TrimRight(candidate, "/")
+		if _, ok := handler.allowedOrigins[candidate]; ok && candidate != "" {
+			return candidate
+		}
+	}
+	return handler.defaultOrigin
 }
 
 // CreateCheckoutSessionRequest is the JSON body accepted by POST
@@ -81,7 +148,7 @@ func (handler *HTTPHandler) CreateCheckoutSession(w http.ResponseWriter, r *http
 	// A client-supplied Idempotency-Key lets a retried request (e.g. a
 	// double-tapped "pay" button, or a client-side network retry) return the
 	// original checkout session instead of starting a second one.
-	url, err := handler.checkout.CreateCheckoutSession(r.Context(), accountID, request.PriceID, request.Mode, r.Header.Get("Idempotency-Key"))
+	checkoutURL, err := handler.checkout.CreateCheckoutSession(r.Context(), accountID, request.PriceID, request.Mode, r.Header.Get("Idempotency-Key"), handler.returnOrigin(r))
 	if errors.Is(err, ErrInvalidCheckout) {
 		writePaymentError(w, http.StatusBadRequest, err.Error())
 		return
@@ -93,7 +160,7 @@ func (handler *HTTPHandler) CreateCheckoutSession(w http.ResponseWriter, r *http
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]string{"url": url})
+	_ = json.NewEncoder(w).Encode(map[string]string{"url": checkoutURL})
 }
 
 // membershipPriceView is the JSON shape of a single Price in the

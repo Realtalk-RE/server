@@ -164,10 +164,19 @@ file style unless the change is specifically about fixing that file.
 
 ## Comments
 
-- Write doc comments for every exported type, function, and method.
-- Explain *why* a non-obvious decision was made, not *what* the code does.
-- Keep comments short. Do not leave commented-out code.
-- Do not add a comment that merely restates the line below it.
+No code comments, including Go doc comments on exported identifiers. This is a
+repo-wide rule (see the root `CLAUDE.md`, "No code comments") and a hook blocks
+writes that add them.
+
+- Make names, small functions, named constants, and types carry the meaning.
+- Cover non-obvious behavior with a test named after it.
+- Put the *why* of a decision in the commit message or PR description; lasting
+  architecture notes go in this file or `README.md`.
+- Delete dead code instead of commenting it out.
+- Directives are allowed: `//go:embed`, `//go:build`, `//go:generate`, and
+  `-- +goose ...` lines in migrations.
+- If a linter flags missing doc comments on exports, disable that rule rather
+  than adding comments.
 
 ## Tests
 
