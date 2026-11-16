@@ -28,10 +28,11 @@ type episodeView struct {
 	Show        string `json:"show"`
 	Title       string `json:"title"`
 	Summary     string `json:"summary"`
-	Length      string `json:"length"`       // "38:12"; "" when the feed doesn't say
-	PublishedAt string `json:"published_at"` // RFC 3339; "" when the feed doesn't say
+	Length      string `json:"length"`
+	PublishedAt string `json:"published_at"`
 	AudioURL    string `json:"audio_url"`
 	Link        string `json:"link"`
+	Thumbnail   string `json:"thumbnail"`
 	Tone        string `json:"tone"`
 	Icon        string `json:"icon"`
 }
@@ -47,16 +48,17 @@ type showView struct {
 
 func toEpisodeView(show Show, episode Episode) episodeView {
 	view := episodeView{
-		ID:       episode.ID,
-		ShowID:   show.ID,
-		Show:     show.Name,
-		Title:    episode.Title,
-		Summary:  episode.Summary,
-		Length:   formatLength(episode.Duration),
-		AudioURL: episode.AudioURL,
-		Link:     episode.Link,
-		Tone:     show.Tone,
-		Icon:     show.Icon,
+		ID:        episode.ID,
+		ShowID:    show.ID,
+		Show:      show.Name,
+		Title:     episode.Title,
+		Summary:   episode.Summary,
+		Length:    formatLength(episode.Duration),
+		AudioURL:  episode.AudioURL,
+		Link:      episode.Link,
+		Thumbnail: episode.Thumbnail,
+		Tone:      show.Tone,
+		Icon:      show.Icon,
 	}
 	if !episode.PublishedAt.IsZero() {
 		view.PublishedAt = episode.PublishedAt.UTC().Format(time.RFC3339)

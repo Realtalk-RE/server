@@ -28,24 +28,26 @@ import (
 // Show is one podcast. FeedURL is its RSS feed; "" until the show has one,
 // in which case it is listed with no episodes.
 type Show struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Note    string `json:"note"`
-	Tone    string `json:"tone"`
-	Icon    string `json:"icon"`
-	FeedURL string `json:"feed_url"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Note       string `json:"note"`
+	Tone       string `json:"tone"`
+	Icon       string `json:"icon"`
+	FeedURL    string `json:"feed_url"`
+	PlaylistID string `json:"playlist_id"`
 }
 
 // Episode is one episode from a show's feed.
 type Episode struct {
-	ID          string // the feed's guid, or the audio URL without one
+	ID          string
 	ShowID      string
 	Title       string
-	Summary     string // plain text, at most summaryRunes
+	Summary     string
 	PublishedAt time.Time
 	Duration    time.Duration
 	AudioURL    string
 	Link        string
+	Thumbnail   string
 }
 
 //go:embed shows.json
@@ -84,7 +86,7 @@ const (
 	maxFeedBytes = 16 << 20
 	summaryRunes = 300
 	// MaxEpisodes bounds one show's episode list.
-	MaxEpisodes = 50
+	MaxEpisodes = maxPlaylistEpisodes
 )
 
 // ErrUnknownShow is a show id outside the show list.
@@ -156,7 +158,7 @@ func (service *Service) Episodes(ctx context.Context, showID string, limit int) 
 }
 
 func (service *Service) episodes(ctx context.Context, show Show) []Episode {
-	if show.FeedURL == "" {
+	if show.FeedURL == "" && show.PlaylistID == "" {
 		return nil
 	}
 	service.mu.Lock()

@@ -176,13 +176,14 @@ func run() error {
 		listings.NewPostgresMemberStore(pool),
 	))
 
-	// Podcasts: the show list is internal/podcasts/shows.json; episodes come
-	// from each show's RSS feed, cached for an hour.
 	podcastShows, err := podcasts.DefaultShows()
 	if err != nil {
 		return fmt.Errorf("podcast shows: %w", err)
 	}
-	podcastHandler := podcasts.NewHTTPHandler(podcasts.NewService(podcastShows, podcasts.NewRSSReader()))
+	podcastHandler := podcasts.NewHTTPHandler(podcasts.NewService(podcastShows, podcasts.NewSourceReader(
+		podcasts.NewRSSReader(),
+		podcasts.NewYouTubePlaylistReader(podcasts.YouTubeAPIKeyFromEnv()),
+	)))
 
 	// Landlord tools: manager reviews, what members paid, shared deals.
 	landlordHandler := landlord.NewHTTPHandler(landlord.NewService(landlord.NewPostgresStore(pool)))

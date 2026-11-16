@@ -1,34 +1,42 @@
 [
 	{
-		"id": "rent-report",
-		"name": "The Rent Report",
-		"note": "Your markets in 10 minutes, every weekday.",
+		"id": "all",
+		"name": "All episodes",
+		"note": "Every full-length episode from David Greene's channel, newest first.",
 		"tone": "blue",
-		"icon": "growth",
-		"feed_url": ""
+		"icon": "play",
+		"playlist_id": "UULFIjA0OsOnhxNI520ENsW8Yw"
 	},
 	{
-		"id": "first-door",
-		"name": "First Door",
-		"note": "New investors, real first deals, start to close.",
+		"id": "david-greene-show",
+		"name": "The David Greene Show",
+		"note": "Long conversations with investors and agents, and Seeing Greene listener questions.",
+		"tone": "blue",
+		"icon": "mic",
+		"playlist_id": "PLT5eTX1WTO-RVFPTH-fg7Xrtck3BhIFuH"
+	},
+	{
+		"id": "mortgage-monday",
+		"name": "Mortgage Monday",
+		"note": "Rates, loan programs and lender tactics, every Monday.",
 		"tone": "teal",
-		"icon": "home",
-		"feed_url": ""
+		"icon": "bank",
+		"playlist_id": "PLT5eTX1WTO-QJQhop5stuXObdRrYdyq2t"
 	},
 	{
-		"id": "the-gap",
-		"name": "The Gap",
-		"note": "Deals that don’t cash flow, and why people buy them.",
+		"id": "real-talk-real-estate",
+		"name": "Real Talk Real Estate",
+		"note": "Market shifts and investing strategy, straight.",
 		"tone": "orange",
-		"icon": "cross",
-		"feed_url": ""
+		"icon": "growth",
+		"playlist_id": "PLT5eTX1WTO-QwVDjdxO_HjYNm3E-hPt6x"
 	},
 	{
-		"id": "landlord-hours",
-		"name": "Landlord Hours",
-		"note": "Tenants, repairs and the calls nobody wants.",
+		"id": "real-talk-realtor",
+		"name": "Real Talk Realtor",
+		"note": "What it takes to build a real estate sales business.",
 		"tone": "purple",
-		"icon": "clock",
-		"feed_url": ""
+		"icon": "people",
+		"playlist_id": "PLT5eTX1WTO-QAj-mpJLGxjhjjHc_x-6dP"
 	}
 ]
