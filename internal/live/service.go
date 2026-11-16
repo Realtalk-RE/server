@@ -58,7 +58,7 @@ func (service *LiveService) Videos(ctx context.Context, limit int) []VideoItem {
 		if len(items) == limit {
 			break
 		}
-		if !finished(video) || video.Short {
+		if !finished(video) || video.Short || tooShortForLongForm(video) {
 			continue
 		}
 		items = append(items, toVideoItem(video))
@@ -97,6 +97,12 @@ func finished(video Video) bool {
 	default:
 		return true
 	}
+}
+
+const minLongFormDuration = 3 * time.Minute
+
+func tooShortForLongForm(video Video) bool {
+	return video.Duration > 0 && video.Duration < minLongFormDuration
 }
 
 func toVideoItem(video Video) VideoItem {

@@ -216,3 +216,22 @@ func TestLongFormPlaylistIDSwapsTheChannelPrefix(t *testing.T) {
 		t.Fatalf("got %s", got)
 	}
 }
+
+func TestVideosLeavesOutClipsUnderThreeMinutes(t *testing.T) {
+	now := time.Date(2026, 11, 16, 17, 0, 0, 0, time.UTC)
+	source := &stubSource{videos: []Video{
+		{ID: "clip", State: BroadcastNone, PublishedAt: now, Duration: 65 * time.Second},
+		{ID: "edge", State: BroadcastNone, PublishedAt: now.Add(-time.Minute), Duration: 3 * time.Minute},
+		{ID: "unknown", State: BroadcastNone, PublishedAt: now.Add(-2 * time.Minute)},
+	}}
+	service := NewLiveService(source)
+	service.now = func() time.Time { return now }
+
+	var ids []string
+	for _, item := range service.Videos(context.Background(), 10) {
+		ids = append(ids, item.ID)
+	}
+	if got := strings.Join(ids, ","); got != "edge,unknown" {
+		t.Fatalf("ids = %s, want edge,unknown", got)
+	}
+}
