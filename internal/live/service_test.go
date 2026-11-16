@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"encoding/xml"
 	"errors"
 	"strings"
 	"testing"
@@ -172,5 +173,46 @@ func TestVideosListsOnlyFinishedVideosNewestFirst(t *testing.T) {
 	service.Status(context.Background())
 	if source.calls != 1 {
 		t.Fatalf("calls = %d, want 1", source.calls)
+	}
+}
+
+func TestVideosLeavesOutShorts(t *testing.T) {
+	now := time.Date(2026, 11, 16, 17, 0, 0, 0, time.UTC)
+	source := &stubSource{videos: []Video{
+		{ID: "short", State: BroadcastNone, PublishedAt: now, Duration: 40 * time.Second, Short: true},
+		{ID: "long", State: BroadcastNone, PublishedAt: now.Add(-time.Hour), Duration: 22 * time.Minute},
+	}}
+	service := NewLiveService(source)
+	service.now = func() time.Time { return now }
+
+	items := service.Videos(context.Background(), 10)
+	if len(items) != 1 || items[0].ID != "long" {
+		t.Fatalf("items = %+v, want only long", items)
+	}
+}
+
+func TestMergeFeedEntriesMarksShortsAndDropsDuplicates(t *testing.T) {
+	const feed = `<feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015">
+<entry><yt:videoId>s1</yt:videoId><link rel="alternate" href="https://www.youtube.com/shorts/s1"/></entry>
+<entry><yt:videoId>l1</yt:videoId><link rel="alternate" href="https://www.youtube.com/watch?v=l1"/></entry>
+</feed>`
+	var uploads uploadsFeed
+	if err := xml.Unmarshal([]byte(feed), &uploads); err != nil {
+		t.Fatal(err)
+	}
+	longForm := []feedEntry{{VideoID: "l1"}, {VideoID: "l2"}}
+
+	ids, shorts := mergeFeedEntries(uploads.Entries, longForm)
+	if got := strings.Join(ids, ","); got != "s1,l1,l2" {
+		t.Fatalf("ids = %s", got)
+	}
+	if !shorts["s1"] || shorts["l1"] || shorts["l2"] {
+		t.Fatalf("shorts = %v", shorts)
+	}
+}
+
+func TestLongFormPlaylistIDSwapsTheChannelPrefix(t *testing.T) {
+	if got := longFormPlaylistID("UCIjA0OsOnhxNI520ENsW8Yw"); got != "UULFIjA0OsOnhxNI520ENsW8Yw" {
+		t.Fatalf("got %s", got)
 	}
 }

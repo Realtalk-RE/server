@@ -58,7 +58,7 @@ func (service *LiveService) Videos(ctx context.Context, limit int) []VideoItem {
 		if len(items) == limit {
 			break
 		}
-		if !finished(video) {
+		if !finished(video) || video.Short {
 			continue
 		}
 		items = append(items, toVideoItem(video))

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -62,20 +63,74 @@ func (source *YouTubeVideoSource) RecentVideos(ctx context.Context) ([]Video, er
 	if err != nil {
 		return nil, err
 	}
-	ids, err := source.recentVideoIDs(ctx, channelID)
+	uploads, err := source.feedEntries(ctx, url.Values{"channel_id": {channelID}})
 	if err != nil {
 		return nil, err
 	}
+	longForm, err := source.feedEntries(ctx, url.Values{"playlist_id": {longFormPlaylistID(channelID)}})
+	if err != nil {
+		slog.Warn("Read YouTube long-form uploads feed", "error", err)
+	}
+	ids, shorts := mergeFeedEntries(uploads, longForm)
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	return source.videos(ctx, ids)
+	videos, err := source.videos(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for index := range videos {
+		videos[index].Short = shorts[videos[index].ID]
+	}
+	return videos, nil
 }
 
 type uploadsFeed struct {
-	Entries []struct {
-		VideoID string `xml:"http://www.youtube.com/xml/schemas/2015 videoId"`
-	} `xml:"entry"`
+	Entries []feedEntry `xml:"entry"`
+}
+
+type feedEntry struct {
+	VideoID string `xml:"http://www.youtube.com/xml/schemas/2015 videoId"`
+	Links   []struct {
+		Rel  string `xml:"rel,attr"`
+		Href string `xml:"href,attr"`
+	} `xml:"link"`
+}
+
+func (entry feedEntry) isShort() bool {
+	for _, link := range entry.Links {
+		if link.Rel == "alternate" && strings.Contains(link.Href, "/shorts/") {
+			return true
+		}
+	}
+	return false
+}
+
+const longFormPlaylistPrefix = "UULF"
+
+func longFormPlaylistID(channelID string) string {
+	return longFormPlaylistPrefix + strings.TrimPrefix(channelID, "UC")
+}
+
+const maxVideosPerLookup = 50
+
+func mergeFeedEntries(feeds ...[]feedEntry) ([]string, map[string]bool) {
+	seen := map[string]bool{}
+	shorts := map[string]bool{}
+	var ids []string
+	for _, entries := range feeds {
+		for _, entry := range entries {
+			if entry.VideoID == "" || seen[entry.VideoID] || len(ids) == maxVideosPerLookup {
+				continue
+			}
+			seen[entry.VideoID] = true
+			ids = append(ids, entry.VideoID)
+			if entry.isShort() {
+				shorts[entry.VideoID] = true
+			}
+		}
+	}
+	return ids, shorts
 }
 
 // isChannelID reports whether value is already a channel id (UC + 22 chars)
@@ -119,8 +174,7 @@ func (source *YouTubeVideoSource) resolveChannelID(ctx context.Context) (string,
 	return source.channelID, nil
 }
 
-func (source *YouTubeVideoSource) recentVideoIDs(ctx context.Context, channelID string) ([]string, error) {
-	query := url.Values{"channel_id": {channelID}}
+func (source *YouTubeVideoSource) feedEntries(ctx context.Context, query url.Values) ([]feedEntry, error) {
 	body, err := source.get(ctx, source.feedURL+"?"+query.Encode())
 	if err != nil {
 		return nil, fmt.Errorf("youtube uploads feed: %w", err)
@@ -129,13 +183,7 @@ func (source *YouTubeVideoSource) recentVideoIDs(ctx context.Context, channelID 
 	if err := xml.Unmarshal(body, &feed); err != nil {
 		return nil, fmt.Errorf("decode youtube uploads feed: %w", err)
 	}
-	ids := make([]string, 0, len(feed.Entries))
-	for _, entry := range feed.Entries {
-		if entry.VideoID != "" {
-			ids = append(ids, entry.VideoID)
-		}
-	}
-	return ids, nil
+	return feed.Entries, nil
 }
 
 type videosResponse struct {

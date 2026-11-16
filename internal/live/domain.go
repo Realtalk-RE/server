@@ -35,7 +35,8 @@ type Video struct {
 	Viewers      int64     // concurrent viewers while live, else 0
 	ThumbnailURL string
 	PublishedAt  time.Time
-	Duration     time.Duration // 0 while live or when YouTube doesn't say
+	Duration     time.Duration
+	Short        bool
 }
 
 // VideoItem is one entry of GET /api/v1/videos: a finished video on the
