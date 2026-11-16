@@ -5,8 +5,10 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -55,13 +57,20 @@ type rssFeed struct {
 }
 
 type rssItem struct {
-	Title       string `xml:"title"`
-	Link        string `xml:"link"`
-	Description string `xml:"description"`
-	PubDate     string `xml:"pubDate"`
-	// Source is the original outlet on aggregated feeds (Google News sets it:
-	// <source url="https://globest.com">GlobeSt</source>).
-	Source string `xml:"source"`
+	Title           string     `xml:"title"`
+	Link            string     `xml:"link"`
+	Description     string     `xml:"description"`
+	PubDate         string     `xml:"pubDate"`
+	Source          string     `xml:"source"`
+	Enclosures      []mediaRef `xml:"enclosure"`
+	MediaContents   []mediaRef `xml:"http://search.yahoo.com/mrss/ content"`
+	MediaThumbnails []mediaRef `xml:"http://search.yahoo.com/mrss/ thumbnail"`
+}
+
+type mediaRef struct {
+	URL    string `xml:"url,attr"`
+	Type   string `xml:"type,attr"`
+	Medium string `xml:"medium,attr"`
 }
 
 type atomFeed struct {
@@ -70,31 +79,26 @@ type atomFeed struct {
 }
 
 type atomEntry struct {
-	Title   string     `xml:"title"`
-	Links   []atomLink `xml:"link"`
-	Summary string     `xml:"summary"`
-	Updated string     `xml:"updated"`
+	Title           string     `xml:"title"`
+	Links           []atomLink `xml:"link"`
+	Summary         string     `xml:"summary"`
+	Updated         string     `xml:"updated"`
+	MediaThumbnails []mediaRef `xml:"http://search.yahoo.com/mrss/ thumbnail"`
 }
 
 type atomLink struct {
 	Href string `xml:"href,attr"`
 	Rel  string `xml:"rel,attr"`
+	Type string `xml:"type,attr"`
 }
 
 // FetchItems fetches and parses feedURL, trying RSS 2.0 first and falling
 // back to Atom. It returns every entry the feed currently lists; the caller
 // (ArticleService.Ingest) is responsible for skipping ones already seen.
 func (fetcher *RSSAtomFetcher) FetchItems(ctx context.Context, feedURL string) ([]FeedItem, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, feedURL, nil)
+	response, err := fetcher.getFeed(ctx, feedURL)
 	if err != nil {
-		return nil, fmt.Errorf("build feed request: %w", err)
-	}
-	request.Header.Set("User-Agent", userAgent)
-	request.Header.Set("Accept", "application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.5")
-
-	response, err := fetcher.httpClient.Do(request)
-	if err != nil {
-		return nil, fmt.Errorf("fetch feed %q: %w", feedURL, err)
+		return nil, err
 	}
 	defer response.Body.Close()
 	if response.StatusCode >= 300 {
@@ -141,8 +145,6 @@ func rssFeedItems(feed rssFeed, outlet string) []FeedItem {
 		summary := strings.TrimSpace(item.Description)
 		if source := strings.TrimSpace(item.Source); source != "" {
 			itemOutlet = strings.TrimPrefix(source, "www.")
-			// Aggregators append the outlet to the title ("… - GlobeSt"), and
-			// their description is just that title again as HTML.
 			title = strings.TrimSpace(strings.TrimSuffix(title, " - "+source))
 			if strings.Contains(summary, "<a ") {
 				summary = ""
@@ -153,6 +155,7 @@ func rssFeedItems(feed rssFeed, outlet string) []FeedItem {
 			SourceOutlet: itemOutlet,
 			Title:        title,
 			Summary:      summary,
+			ImageURL:     rssPictureURL(item),
 			PublishedAt:  parseFeedTime(item.PubDate),
 		})
 	}
@@ -171,10 +174,58 @@ func atomFeedItems(feed atomFeed, outlet string) []FeedItem {
 			SourceOutlet: outlet,
 			Title:        strings.TrimSpace(entry.Title),
 			Summary:      strings.TrimSpace(entry.Summary),
+			ImageURL:     atomPictureURL(entry),
 			PublishedAt:  parseFeedTime(entry.Updated),
 		})
 	}
 	return items
+}
+
+func rssPictureURL(item rssItem) string {
+	for _, content := range item.MediaContents {
+		if isImageMedia(content) {
+			if link := strings.TrimSpace(content.URL); link != "" {
+				return link
+			}
+		}
+	}
+	for _, thumbnail := range item.MediaThumbnails {
+		if link := strings.TrimSpace(thumbnail.URL); link != "" {
+			return link
+		}
+	}
+	for _, enclosure := range item.Enclosures {
+		if isImageType(enclosure.Type) {
+			if link := strings.TrimSpace(enclosure.URL); link != "" {
+				return link
+			}
+		}
+	}
+	return ""
+}
+
+func atomPictureURL(entry atomEntry) string {
+	for _, link := range entry.Links {
+		if strings.EqualFold(link.Rel, "enclosure") && isImageType(link.Type) {
+			if href := strings.TrimSpace(link.Href); href != "" {
+				return href
+			}
+		}
+	}
+	for _, thumbnail := range entry.MediaThumbnails {
+		if link := strings.TrimSpace(thumbnail.URL); link != "" {
+			return link
+		}
+	}
+	return ""
+}
+
+func isImageMedia(media mediaRef) bool {
+	return isImageType(media.Type) || strings.EqualFold(media.Medium, "image")
+}
+
+func isImageType(mediaType string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(mediaType)), "image/")
 }
 
 // atomAlternateLink picks the entry's readable-page link: the one marked
@@ -218,4 +269,56 @@ func outletFromURL(feedURL string) string {
 		return "source"
 	}
 	return strings.TrimPrefix(parsed.Host, "www.")
+}
+
+const (
+	defaultRateLimitWait = 5 * time.Second
+	maxRateLimitWait     = 20 * time.Second
+)
+
+func (fetcher *RSSAtomFetcher) getFeed(ctx context.Context, feedURL string) (*http.Response, error) {
+	response, err := fetcher.sendFeedRequest(ctx, feedURL)
+	if err != nil {
+		return nil, err
+	}
+	if response.StatusCode != http.StatusTooManyRequests {
+		return response, nil
+	}
+	wait := rateLimitWait(response.Header.Get("Retry-After"))
+	_ = response.Body.Close()
+	slog.Warn("Feed rate limited; retrying once", "feed", feedURL, "wait", wait.String())
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return nil, fmt.Errorf("fetch feed %q: %w", feedURL, ctx.Err())
+	case <-timer.C:
+	}
+	return fetcher.sendFeedRequest(ctx, feedURL)
+}
+
+func (fetcher *RSSAtomFetcher) sendFeedRequest(ctx context.Context, feedURL string) (*http.Response, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, feedURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build feed request: %w", err)
+	}
+	request.Header.Set("User-Agent", userAgent)
+	request.Header.Set("Accept", "application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.5")
+	response, err := fetcher.httpClient.Do(request)
+	if err != nil {
+		return nil, fmt.Errorf("fetch feed %q: %w", feedURL, err)
+	}
+	return response, nil
+}
+
+func rateLimitWait(retryAfter string) time.Duration {
+	seconds, err := strconv.Atoi(strings.TrimSpace(retryAfter))
+	if err != nil || seconds < 0 {
+		return defaultRateLimitWait
+	}
+	wait := time.Duration(seconds) * time.Second
+	if wait > maxRateLimitWait {
+		return maxRateLimitWait
+	}
+	return wait
 }

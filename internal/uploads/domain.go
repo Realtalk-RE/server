@@ -13,6 +13,7 @@ type Config struct {
 	AccessKeyID     string
 	SecretAccessKey string
 	ForcePathStyle  bool
+	PublicURL       string
 }
 
 type ContentType string

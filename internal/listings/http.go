@@ -108,12 +108,23 @@ func (handler *HTTPHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	box, inArea, err := ParseBoundingBox(r.URL.Query().Get("bbox"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, ErrInvalidBoundingBox.Error())
+		return
+	}
+	if inArea {
+		limit = MaxLimit
+	}
 
 	result, err := handler.listings.Search(r.Context(), market, limit)
 	if err != nil {
 		slog.Error("Search listings", "market", market.Code, "error", err)
 		writeError(w, http.StatusInternalServerError, "could not load listings")
 		return
+	}
+	if inArea {
+		result.Listings = FilterByBox(result.Listings, box)
 	}
 	now := handler.now()
 	views := make([]listingView, 0, len(result.Listings))

@@ -56,11 +56,19 @@ func TestIngestedArticlesEndWithTheirCitation(t *testing.T) {
 	if len(store.inserted) != 1 {
 		t.Fatalf("expected 1 insert, got %d", len(store.inserted))
 	}
-	body := store.inserted[0].Body
+	body := flattenParts(store.inserted[0].Body)
 	if len(body) < 2 || body[len(body)-2].Heading != CitationHeading {
 		t.Fatalf("expected the body to end with a Sources section, got %+v", body)
 	}
 	if want := `Example, "New item about Phoenix rents". https://example.test/new`; body[len(body)-1].Text != want {
 		t.Fatalf("unexpected citation %q", body[len(body)-1].Text)
 	}
+}
+
+func flattenParts(sections []Section) []Block {
+	var blocks []Block
+	for _, section := range sections {
+		blocks = append(blocks, section.Parts...)
+	}
+	return blocks
 }

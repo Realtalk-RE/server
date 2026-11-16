@@ -37,12 +37,13 @@ type ArticleGetter interface {
 	GetPublished(ctx context.Context, id uuid.UUID) (*Article, error)
 }
 
-// HTTPHandler owns the HTTP-facing article routes.
 type HTTPHandler struct {
 	articles ArticleLister
 	article  ArticleGetter // nil when lister can't fetch one article
 	review   ArticleReviewer
 	editors  *Editors
+	pictures PictureStore
+	images   ArticleImageReader
 }
 
 // ArticleReviewer is the capability the review routes need.
@@ -72,20 +73,20 @@ func NewHTTPHandler(lister ArticleLister) *HTTPHandler {
 // GET /api/v1/articles response - field names match what the web app's
 // NewsFeed/ArticleCard already render, modulo snake_case over the wire.
 type articleView struct {
-	ID             string  `json:"id"`
-	Slug           string  `json:"slug"`
-	TopicLabel     string  `json:"topic_label"`
-	Headline       string  `json:"headline"`
-	Dek            string  `json:"dek"`
-	Sentiment      string  `json:"sentiment"`
-	SentimentLabel string  `json:"sentiment_label"`
-	Author         string  `json:"author"`
-	Outlet         string  `json:"outlet"`
-	Time           string  `json:"time"`
-	SourcesHref    string  `json:"sources_href"`
-	Date           string  `json:"date"`
-	Body           []Block `json:"body"`
-	ReadMinutes    int     `json:"read_minutes"`
+	ID             string    `json:"id"`
+	Slug           string    `json:"slug"`
+	TopicLabel     string    `json:"topic_label"`
+	Headline       string    `json:"headline"`
+	Dek            string    `json:"dek"`
+	Sentiment      string    `json:"sentiment"`
+	SentimentLabel string    `json:"sentiment_label"`
+	Author         string    `json:"author"`
+	Outlet         string    `json:"outlet"`
+	Time           string    `json:"time"`
+	SourcesHref    string    `json:"sources_href"`
+	Date           string    `json:"date"`
+	Body           []Section `json:"body"`
+	ReadMinutes    int       `json:"read_minutes"`
 }
 
 // Articles handles GET /api/v1/articles. It is mounted outside the
@@ -130,12 +131,11 @@ func toArticleView(article Article, now time.Time) articleView {
 	}
 }
 
-// bodyOrEmpty keeps "body" a JSON array even for articles without one.
-func bodyOrEmpty(blocks []Block) []Block {
-	if blocks == nil {
-		return []Block{}
+func bodyOrEmpty(sections []Section) []Section {
+	if sections == nil {
+		return []Section{}
 	}
-	return blocks
+	return sections
 }
 
 // wordsPerMinute is a plain-reading pace for the "N min read" meta.
@@ -144,8 +144,10 @@ const wordsPerMinute = 230
 // readMinutes estimates the story's read time, never under one minute.
 func readMinutes(article Article) int {
 	words := len(strings.Fields(article.Headline)) + len(strings.Fields(article.Dek))
-	for _, block := range article.Body {
-		words += len(strings.Fields(block.Heading)) + len(strings.Fields(block.Text))
+	for _, section := range article.Body {
+		for _, block := range section.Parts {
+			words += len(strings.Fields(block.Heading)) + len(strings.Fields(block.Text))
+		}
 	}
 	minutes := (words + wordsPerMinute - 1) / wordsPerMinute
 	if minutes < 1 {
@@ -276,10 +278,10 @@ const maxEditBytes = 1 << 20
 
 // editRequest is the JSON body of PUT /api/v1/review/articles/{id}/content.
 type editRequest struct {
-	Topic    string  `json:"topic"`
-	Headline string  `json:"headline"`
-	Dek      string  `json:"dek"`
-	Body     []Block `json:"body"`
+	Topic    string    `json:"topic"`
+	Headline string    `json:"headline"`
+	Dek      string    `json:"dek"`
+	Body     []Section `json:"body"`
 }
 
 // Edit handles PUT /api/v1/review/articles/{id}/content: an editor saves new

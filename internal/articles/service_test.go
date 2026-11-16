@@ -230,7 +230,7 @@ func TestEditorialEditCleansBeforeSaving(t *testing.T) {
 func TestEditorialRestorePutsTheRevisionBack(t *testing.T) {
 	article := Article{ID: uuid.New(), Topic: "Local", Headline: "Current", Dek: "Current dek"}
 	store := newFakeEditorialStore(article)
-	earlier := Revision{ID: uuid.New(), ArticleID: article.ID, Content: ArticleEdit{Topic: "Market", Headline: "Earlier", Dek: "Earlier dek", Body: []Block{{Text: "Para"}}}}
+	earlier := Revision{ID: uuid.New(), ArticleID: article.ID, Content: ArticleEdit{Topic: "Market", Headline: "Earlier", Dek: "Earlier dek", Body: []Section{{Layout: LayoutStack, Parts: []Block{{Text: "Para"}}}}}}
 	other := Revision{ID: uuid.New(), ArticleID: uuid.New(), Content: earlier.Content}
 	store.revisions[earlier.ID] = earlier
 	store.revisions[other.ID] = other

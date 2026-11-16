@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/articles"
+	"github.com/BetterGuests/BetterGuests-Server/internal/uploads"
 )
 
 var (
@@ -54,10 +55,25 @@ Before writing, call get_writing_guide. Before changing an article, call get_art
 type ArticleToolsService struct {
 	editorial Editorial
 	siteURL   string
+	pictures  articles.ImageMirror
+}
+
+type ErrPictureNotCopied struct {
+	URL    string
+	Reason string
+}
+
+func (err ErrPictureNotCopied) Error() string {
+	return fmt.Sprintf("Couldn't copy the picture at %s into storage: %s. Use another picture link, or leave the picture out.", err.URL, err.Reason)
 }
 
 func NewArticleToolsService(editorial Editorial, siteURL string) *ArticleToolsService {
 	return &ArticleToolsService{editorial: editorial, siteURL: strings.TrimRight(siteURL, "/")}
+}
+
+func (service *ArticleToolsService) WithPictures(pictures articles.ImageMirror) *ArticleToolsService {
+	service.pictures = pictures
+	return service
 }
 
 func ParseArticleRef(ref string) (uuid.UUID, error) {
@@ -96,20 +112,44 @@ func (service *ArticleToolsService) articleURL(article articles.Article) string 
 	return service.siteURL + "/news/" + articles.Slug(article)
 }
 
-func toBodyBlocks(blocks []articles.Block) []BodyBlock {
-	out := make([]BodyBlock, 0, len(blocks))
-	for _, block := range blocks {
-		out = append(out, BodyBlock{Heading: block.Heading, Text: block.Text})
+func toBodySections(sections []articles.Section) []BodySection {
+	out := make([]BodySection, 0, len(sections))
+	for _, section := range sections {
+		parts := make([]BodyPart, 0, len(section.Parts))
+		for _, part := range section.Parts {
+			parts = append(parts, toBodyPart(part))
+		}
+		out = append(out, BodySection{Layout: section.Layout, Parts: parts})
 	}
 	return out
 }
 
-func fromBodyBlocks(blocks []BodyBlock) []articles.Block {
-	out := make([]articles.Block, 0, len(blocks))
-	for _, block := range blocks {
-		out = append(out, articles.Block{Heading: block.Heading, Text: block.Text})
+func toBodyPart(part articles.Block) BodyPart {
+	converted := BodyPart{Heading: part.Heading, Text: part.Text}
+	if part.Image != nil {
+		converted.Image = &BodyImage{URL: part.Image.URL, Alt: part.Image.Alt, Caption: part.Image.Caption}
+	}
+	return converted
+}
+
+func fromBodySections(sections []BodySection) []articles.Section {
+	out := make([]articles.Section, 0, len(sections))
+	for _, section := range sections {
+		parts := make([]articles.Block, 0, len(section.Parts))
+		for _, part := range section.Parts {
+			parts = append(parts, fromBodyPart(part))
+		}
+		out = append(out, articles.Section{Layout: section.Layout, Parts: parts})
 	}
 	return out
+}
+
+func fromBodyPart(part BodyPart) articles.Block {
+	converted := articles.Block{Heading: part.Heading, Text: part.Text}
+	if part.Image != nil {
+		converted.Image = &articles.Image{URL: part.Image.URL, Alt: part.Image.Alt, Caption: part.Image.Caption}
+	}
+	return converted
 }
 
 func (service *ArticleToolsService) view(article articles.Article) ArticleView {
@@ -121,7 +161,7 @@ func (service *ArticleToolsService) view(article articles.Article) ArticleView {
 		Topic:          article.Topic,
 		Headline:       article.Headline,
 		Dek:            article.Dek,
-		Body:           toBodyBlocks(article.Body),
+		Body:           toBodySections(article.Body),
 		SourceURL:      article.SourceURL,
 		SourceOutlet:   article.SourceOutlet,
 		SentimentLabel: article.SentimentLabel,
@@ -201,7 +241,7 @@ func MergeEdit(current articles.Article, input UpdateArticleInput) articles.Arti
 		edit.Dek = *input.Dek
 	}
 	if input.Body != nil {
-		edit.Body = fromBodyBlocks(*input.Body)
+		edit.Body = fromBodySections(*input.Body)
 	}
 	return edit
 }
@@ -215,11 +255,64 @@ func (service *ArticleToolsService) Update(ctx context.Context, input UpdateArti
 	if err != nil {
 		return ArticleOutput{}, err
 	}
-	saved, err := service.editorial.Edit(ctx, id, MergeEdit(current, input), author)
+	edit := MergeEdit(current, input)
+	body, err := service.storePictures(ctx, id, edit.Body, pictureLinks(current.Body))
+	if err != nil {
+		return ArticleOutput{}, err
+	}
+	edit.Body = body
+	saved, err := service.editorial.Edit(ctx, id, edit, author)
 	if err != nil {
 		return ArticleOutput{}, err
 	}
 	return ArticleOutput{Article: service.view(saved), Note: liveNote(saved.Status)}, nil
+}
+
+func pictureLinks(sections []articles.Section) map[string]bool {
+	links := map[string]bool{}
+	for _, section := range sections {
+		for _, part := range section.Parts {
+			if part.Image != nil {
+				links[part.Image.URL] = true
+			}
+		}
+	}
+	return links
+}
+
+func (service *ArticleToolsService) storePictures(ctx context.Context, id uuid.UUID, sections []articles.Section, kept map[string]bool) ([]articles.Section, error) {
+	stored := make([]articles.Section, 0, len(sections))
+	for _, section := range sections {
+		parts := make([]articles.Block, 0, len(section.Parts))
+		for _, part := range section.Parts {
+			if part.Image != nil && !kept[part.Image.URL] {
+				picture, err := service.storePicture(ctx, id, *part.Image)
+				if err != nil {
+					return nil, err
+				}
+				part.Image = &picture
+			}
+			parts = append(parts, part)
+		}
+		stored = append(stored, articles.Section{Layout: section.Layout, Parts: parts})
+	}
+	return stored, nil
+}
+
+func (service *ArticleToolsService) storePicture(ctx context.Context, id uuid.UUID, image articles.Image) (articles.Image, error) {
+	if service.pictures == nil {
+		return articles.Image{}, ErrPictureNotCopied{URL: image.URL, Reason: "picture storage isn't set up on this server"}
+	}
+	link, err := service.pictures.Mirror(ctx, id, image.URL)
+	if err != nil {
+		var rejected uploads.PictureRejectedError
+		if errors.As(err, &rejected) {
+			return articles.Image{}, ErrPictureNotCopied{URL: image.URL, Reason: rejected.Reason}
+		}
+		return articles.Image{}, ErrPictureNotCopied{URL: image.URL, Reason: "storage failed, so try again in a moment"}
+	}
+	image.URL = link
+	return image, nil
 }
 
 func statusNote(status articles.Status) string {
@@ -291,6 +384,7 @@ func (service *ArticleToolsService) Restore(ctx context.Context, input RestoreRe
 
 func UserFacingError(err error) error {
 	var invalid articles.ErrInvalidEdit
+	var picture ErrPictureNotCopied
 	switch {
 	case errors.As(err, &invalid):
 		return errors.New(invalid.Reason)
@@ -298,6 +392,8 @@ func UserFacingError(err error) error {
 		return errors.New("no article with that id or slug")
 	case errors.Is(err, articles.ErrRevisionNotFound):
 		return errors.New("that revision isn't one of this article's")
+	case errors.As(err, &picture):
+		return picture
 	case errors.Is(err, ErrNoArticleRef), errors.Is(err, ErrBadRevisionRef), errors.Is(err, ErrInvalidStatus):
 		return err
 	default:

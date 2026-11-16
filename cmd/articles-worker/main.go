@@ -17,6 +17,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -27,6 +28,7 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/db"
 	"github.com/BetterGuests/BetterGuests-Server/internal/articles"
 	"github.com/BetterGuests/BetterGuests-Server/internal/logging"
+	"github.com/BetterGuests/BetterGuests-Server/internal/uploads"
 )
 
 func main() {
@@ -76,7 +78,24 @@ func run() error {
 	if err := configure(service); err != nil {
 		return err
 	}
+	if err := configurePictures(service); err != nil {
+		return err
+	}
 	logStats(service.Ingest(ctx, sources))
+	return nil
+}
+
+func configurePictures(service *articles.ArticleService) error {
+	mirror, err := uploads.NewImageMirrorFromEnv()
+	if errors.Is(err, uploads.ErrUploadsNotConfigured) {
+		slog.Warn("S3_* is not set; stories will be ingested without pictures")
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("picture storage: %w", err)
+	}
+	service.Images = mirror
+	service.PageImages = articles.NewOGImageFinder(nil)
 	return nil
 }
 

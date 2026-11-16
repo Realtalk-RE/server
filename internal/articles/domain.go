@@ -43,7 +43,7 @@ type ArticleEdit struct {
 	Topic    string
 	Headline string
 	Dek      string
-	Body     []Block
+	Body     []Section
 }
 
 type EditChannel string
@@ -90,27 +90,50 @@ type Article struct {
 	Dek            string
 	Sentiment      string
 	SentimentLabel string
-	// Body is the story text as blocks (see Block). Empty for articles
-	// rewritten before bodies existed; the page then ends at the dek.
-	Body        []Block
-	Status      Status
-	PublishedAt time.Time
+	Body           []Section
+	Status         Status
+	PublishedAt    time.Time
 }
 
-// Block is one piece of an article's body: a section heading or a
-// paragraph, never both. ArticleReader draws a heading as a Title-size
-// section head and a paragraph as body text.
+type Section struct {
+	Layout string  `json:"layout"`
+	Parts  []Block `json:"parts"`
+}
+
+const (
+	LayoutStack      = "stack"
+	LayoutImageLeft  = "image-left"
+	LayoutImageRight = "image-right"
+	LayoutTextLeft   = "text-left"
+	LayoutTextRight  = "text-right"
+)
+
+var Layouts = map[string]bool{
+	LayoutStack:      true,
+	LayoutImageLeft:  true,
+	LayoutImageRight: true,
+	LayoutTextLeft:   true,
+	LayoutTextRight:  true,
+}
+
 type Block struct {
 	Heading string `json:"heading,omitempty"`
 	Text    string `json:"text,omitempty"`
+	Image   *Image `json:"image,omitempty"`
 }
 
-// FeedItem is one entry read from a source RSS/Atom feed, before rewriting.
+type Image struct {
+	URL     string `json:"url"`
+	Alt     string `json:"alt"`
+	Caption string `json:"caption,omitempty"`
+}
+
 type FeedItem struct {
 	SourceURL    string
 	SourceOutlet string
 	Title        string
 	Summary      string
+	ImageURL     string
 	PublishedAt  time.Time
 }
 

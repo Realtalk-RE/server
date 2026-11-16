@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"sort"
 	"strings"
@@ -29,22 +30,16 @@ const (
 	maxFailuresInARow = 3
 )
 
-// ArticleService owns the ingest pipeline:
-//
-//	sources → fetch → clean links → drop junk / off-topic / old → drop
-//	the same story from a second outlet → rewrite → store as pending_review
-//
-// Reading published articles back out doesn't need this service - the HTTP
-// layer reads directly from ArticleStore - so this type is only ever
-// constructed by cmd/articles-worker, not the long-running api process.
 type ArticleService struct {
-	fetchers  map[string]FeedFetcher
-	rewriter  Rewriter
-	store     ArticleStore
-	newID     func() uuid.UUID
-	now       func() time.Time
-	MaxAge    time.Duration
-	MaxPerRun int
+	fetchers   map[string]FeedFetcher
+	rewriter   Rewriter
+	store      ArticleStore
+	newID      func() uuid.UUID
+	now        func() time.Time
+	MaxAge     time.Duration
+	MaxPerRun  int
+	PageImages PageImageFinder
+	Images     ImageMirror
 }
 
 // NewArticleService returns an ingest service that reads RSS/Atom sources
@@ -87,13 +82,16 @@ func (service *ArticleService) Ingest(ctx context.Context, sources []Source) Ing
 			slog.Warn("No fetcher for source; skipping", "source", source.Name, "kind", source.Kind)
 			continue
 		}
+		slog.Info("Fetching source", "source", source.Name)
 		items, err := fetcher.FetchItems(ctx, source.URL)
 		if err != nil {
 			slog.Error("Fetch source", "source", source.Name, "error", err)
 			continue
 		}
 		stats.Fetched += len(items)
-		candidates = append(candidates, service.keep(source, items, &stats)...)
+		kept := service.keep(source, items, &stats)
+		slog.Info("Fetched source", "source", source.Name, "items", len(items), "kept", len(kept))
+		candidates = append(candidates, kept...)
 	}
 
 	// Newest first, so the per-run cap and the duplicate check both favor the
@@ -191,6 +189,7 @@ func (service *ArticleService) ingestItem(ctx context.Context, item FeedItem) in
 		return outcomeExists
 	}
 
+	slog.Info("Rewriting article", "source_url", item.SourceURL, "title", item.Title)
 	rewritten, err := service.rewriter.Rewrite(ctx, item)
 	if err != nil {
 		slog.Error("Rewrite article", "source_url", item.SourceURL, "error", err)
@@ -201,13 +200,15 @@ func (service *ArticleService) ingestItem(ctx context.Context, item FeedItem) in
 		slog.Warn("Dropping rewrite", "source_url", item.SourceURL, "reason", err)
 		return outcomeUngrounded
 	}
+	slog.Info("Rewrote article", "source_url", item.SourceURL)
 
 	publishedAt := item.PublishedAt
 	if publishedAt.IsZero() {
 		publishedAt = service.now().UTC()
 	}
+	articleID := service.newID()
 	article := Article{
-		ID:             service.newID(),
+		ID:             articleID,
 		SourceURL:      item.SourceURL,
 		SourceOutlet:   item.SourceOutlet,
 		Topic:          rewritten.Topic,
@@ -215,7 +216,7 @@ func (service *ArticleService) ingestItem(ctx context.Context, item FeedItem) in
 		Dek:            rewritten.Dek,
 		Sentiment:      rewritten.Sentiment,
 		SentimentLabel: rewritten.SentimentLabel,
-		Body:           WithCitation(rewritten.Body, item),
+		Body:           append(service.pictureSection(ctx, articleID, item), stackSections(WithCitation(rewritten.Body, item))...),
 		Status:         StatusPendingReview,
 		PublishedAt:    publishedAt,
 	}
@@ -224,6 +225,38 @@ func (service *ArticleService) ingestItem(ctx context.Context, item FeedItem) in
 		return outcomeFailed
 	}
 	return outcomeRewritten
+}
+
+func (service *ArticleService) pictureSection(ctx context.Context, articleID uuid.UUID, item FeedItem) []Section {
+	picture, ok := service.storyPicture(ctx, articleID, item)
+	if !ok {
+		return nil
+	}
+	return []Section{{Layout: LayoutStack, Parts: []Block{{Image: &picture}}}}
+}
+
+func (service *ArticleService) storyPicture(ctx context.Context, articleID uuid.UUID, item FeedItem) (Image, bool) {
+	alt := strings.Join(strings.Fields(item.Title), " ")
+	if service.Images == nil || alt == "" {
+		return Image{}, false
+	}
+	source := item.ImageURL
+	if source == "" && service.PageImages != nil {
+		found, err := service.PageImages.PageImage(ctx, item.SourceURL)
+		if err != nil {
+			slog.Warn("Find story picture on source page", "source_url", item.SourceURL, "error", err)
+		}
+		source = found
+	}
+	if source == "" {
+		return Image{}, false
+	}
+	stored, err := service.Images.Mirror(ctx, articleID, source)
+	if err != nil {
+		slog.Warn("Skip story picture", "source_url", item.SourceURL, "picture_url", source, "error", err)
+		return Image{}, false
+	}
+	return Image{URL: stored, Alt: alt}, true
 }
 
 // ReviewConfigFromEnv reads ARTICLE_REVIEWERS (comma-separated Clerk user
@@ -355,9 +388,6 @@ type ErrInvalidEdit struct{ Reason string }
 
 func (err ErrInvalidEdit) Error() string { return err.Reason }
 
-// CleanEdit trims an edit and checks it: a headline is required, the topic
-// is one of Topics, each block is a heading or a paragraph (never both),
-// and empty blocks are dropped.
 func CleanEdit(edit ArticleEdit) (ArticleEdit, error) {
 	clean := ArticleEdit{
 		Topic:    strings.TrimSpace(edit.Topic),
@@ -379,32 +409,120 @@ func CleanEdit(edit ArticleEdit) (ArticleEdit, error) {
 	if !Topics[clean.Topic] {
 		return ArticleEdit{}, ErrInvalidEdit{"Pick a topic."}
 	}
-	for _, block := range edit.Body {
-		heading, text := strings.TrimSpace(block.Heading), strings.TrimSpace(block.Text)
-		if heading != "" && text != "" {
-			return ArticleEdit{}, ErrInvalidEdit{"A block is a heading or a paragraph, not both."}
+	parts := 0
+	for _, section := range edit.Body {
+		cleaned, ok, err := cleanSection(section)
+		if err != nil {
+			return ArticleEdit{}, err
 		}
-		if heading == "" && text == "" {
+		if !ok {
 			continue
 		}
-		if utf8.RuneCountInString(heading)+utf8.RuneCountInString(text) > maxBlockRunes {
-			return ArticleEdit{}, ErrInvalidEdit{fmt.Sprintf("Keep each paragraph under %d characters.", maxBlockRunes)}
-		}
-		clean.Body = append(clean.Body, Block{Heading: heading, Text: text})
+		parts += len(cleaned.Parts)
+		clean.Body = append(clean.Body, cleaned)
 	}
-	if len(clean.Body) > maxEditBlocks {
-		return ArticleEdit{}, ErrInvalidEdit{fmt.Sprintf("Keep the story under %d paragraphs.", maxEditBlocks)}
+	if parts > maxEditBlocks {
+		return ArticleEdit{}, ErrInvalidEdit{fmt.Sprintf("Keep the story under %d paragraphs and pictures.", maxEditBlocks)}
 	}
-	// The body column holds at most 20,000 characters of JSON (migration
-	// 00008); Postgres prints a space after each colon and comma, so allow
-	// for those on top of Go's encoding.
-	if encoded := encodeBody(clean.Body); utf8.RuneCount(encoded)+3*len(clean.Body) > maxBodyColumnChars {
+	if encoded := encodeBody(clean.Body); utf8.RuneCount(encoded)+3*parts > maxBodyColumnChars {
 		return ArticleEdit{}, ErrInvalidEdit{"This story is too long to save. Cut it down a little."}
 	}
 	return clean, nil
 }
 
-// ErrInvalidStatus is returned for a review status outside the closed set.
+func cleanSection(section Section) (Section, bool, error) {
+	layout := strings.TrimSpace(section.Layout)
+	if layout == "" {
+		layout = LayoutStack
+	}
+	if !Layouts[layout] {
+		return Section{}, false, ErrInvalidEdit{"Pick a layout for each section."}
+	}
+	var parts []Block
+	for _, part := range section.Parts {
+		cleaned, ok, err := cleanBlock(part)
+		if err != nil {
+			return Section{}, false, err
+		}
+		if ok {
+			parts = append(parts, cleaned)
+		}
+	}
+	if len(parts) == 0 {
+		return Section{}, false, nil
+	}
+	if err := checkLayout(layout, parts); err != nil {
+		return Section{}, false, err
+	}
+	return Section{Layout: layout, Parts: parts}, true, nil
+}
+
+func checkLayout(layout string, parts []Block) error {
+	switch layout {
+	case LayoutImageLeft, LayoutImageRight:
+		if len(parts) != 2 || !(parts[0].Image != nil && parts[1].Text != "" || parts[1].Image != nil && parts[0].Text != "") {
+			return ErrInvalidEdit{"A picture beside text needs one picture and one paragraph."}
+		}
+	case LayoutTextLeft, LayoutTextRight:
+		if len(parts) != 2 || !isParagraph(parts[0]) || !isParagraph(parts[1]) {
+			return ErrInvalidEdit{"Side-by-side text needs exactly two paragraphs."}
+		}
+	}
+	return nil
+}
+
+func isParagraph(block Block) bool {
+	return block.Text != "" && block.Heading == "" && block.Image == nil
+}
+
+func cleanBlock(block Block) (Block, bool, error) {
+	heading, text := strings.TrimSpace(block.Heading), strings.TrimSpace(block.Text)
+	kinds := 0
+	for _, present := range []bool{heading != "", text != "", block.Image != nil} {
+		if present {
+			kinds++
+		}
+	}
+	if kinds > 1 {
+		return Block{}, false, ErrInvalidEdit{"A block is a heading, a paragraph or a picture, not more than one."}
+	}
+	switch {
+	case block.Image != nil:
+		image, err := cleanImage(*block.Image)
+		if err != nil {
+			return Block{}, false, err
+		}
+		return Block{Image: &image}, true, nil
+	case heading == "" && text == "":
+		return Block{}, false, nil
+	case utf8.RuneCountInString(heading)+utf8.RuneCountInString(text) > maxBlockRunes:
+		return Block{}, false, ErrInvalidEdit{fmt.Sprintf("Keep each paragraph under %d characters.", maxBlockRunes)}
+	}
+	return Block{Heading: heading, Text: text}, true, nil
+}
+
+func cleanImage(image Image) (Image, error) {
+	link := strings.TrimSpace(image.URL)
+	parsed, err := url.Parse(link)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || len(link) > maxImageURLBytes {
+		return Image{}, ErrInvalidEdit{"Each picture needs a secure image link."}
+	}
+	alt := strings.Join(strings.Fields(image.Alt), " ")
+	if alt == "" {
+		return Image{}, ErrInvalidEdit{"Add alt text describing each picture."}
+	}
+	caption := strings.Join(strings.Fields(image.Caption), " ")
+	if utf8.RuneCountInString(caption) > maxCaptionRunes {
+		return Image{}, ErrInvalidEdit{fmt.Sprintf("Keep each caption under %d characters.", maxCaptionRunes)}
+	}
+	return Image{URL: link, Alt: alt, Caption: caption}, nil
+}
+
+const (
+	maxImageURLBytes = 2048
+	maxCaptionRunes  = 300
+)
+
 var ErrInvalidStatus = errors.New("invalid article status")
 
 // ParseStatus turns a status from a request into a Status, or

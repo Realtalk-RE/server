@@ -40,14 +40,14 @@ func TestParseArticleRefAcceptsIDSlugOrLink(t *testing.T) {
 }
 
 func TestMergeEditKeepsFieldsLeftOut(t *testing.T) {
-	current := articles.Article{Topic: "Local", Headline: "Old", Dek: "Old dek", Body: []articles.Block{{Text: "Para"}}}
+	current := articles.Article{Topic: "Local", Headline: "Old", Dek: "Old dek", Body: []articles.Section{{Layout: articles.LayoutStack, Parts: []articles.Block{{Text: "Para"}}}}}
 	headline := "New"
 	merged := MergeEdit(current, UpdateArticleInput{Headline: &headline})
 	if merged.Headline != "New" || merged.Topic != "Local" || merged.Dek != "Old dek" || len(merged.Body) != 1 {
 		t.Fatalf("merged = %+v", merged)
 	}
 
-	empty := []BodyBlock{}
+	empty := []BodySection{}
 	cleared := MergeEdit(current, UpdateArticleInput{Body: &empty})
 	if len(cleared.Body) != 0 {
 		t.Fatalf("an empty body should clear the story, got %+v", cleared.Body)

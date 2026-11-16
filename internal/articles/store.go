@@ -208,26 +208,52 @@ func (store *PostgresArticleStore) SetStatus(ctx context.Context, id uuid.UUID, 
 	return tag.RowsAffected() == 1, nil
 }
 
-// encodeBody stores blocks as the jsonb column's value; no blocks is "[]".
-func encodeBody(blocks []Block) []byte {
-	if len(blocks) == 0 {
+func encodeBody(sections []Section) []byte {
+	if len(sections) == 0 {
 		return []byte("[]")
 	}
-	encoded, err := json.Marshal(blocks)
+	encoded, err := json.Marshal(sections)
 	if err != nil {
 		return []byte("[]")
 	}
 	return encoded
 }
 
-// decodeBody reads the jsonb column back. A malformed value reads as no
-// body rather than failing the whole feed.
-func decodeBody(raw []byte) []Block {
-	var blocks []Block
-	if len(raw) == 0 || json.Unmarshal(raw, &blocks) != nil {
+func decodeBody(raw []byte) []Section {
+	var elements []json.RawMessage
+	if len(raw) == 0 || json.Unmarshal(raw, &elements) != nil {
 		return nil
 	}
-	return blocks
+	sections := make([]Section, 0, len(elements))
+	for _, element := range elements {
+		var probe struct {
+			Parts json.RawMessage `json:"parts"`
+		}
+		if json.Unmarshal(element, &probe) != nil {
+			return nil
+		}
+		if probe.Parts != nil {
+			var section Section
+			if json.Unmarshal(element, &section) != nil {
+				return nil
+			}
+			sections = append(sections, section)
+			continue
+		}
+		var block Block
+		if json.Unmarshal(element, &block) != nil {
+			return nil
+		}
+		sections = append(sections, Section{Layout: LayoutStack, Parts: []Block{block}})
+	}
+	return sections
+}
+
+func stackSections(blocks []Block) []Section {
+	if len(blocks) == 0 {
+		return nil
+	}
+	return []Section{{Layout: LayoutStack, Parts: blocks}}
 }
 
 const articleColumns = `id, source_url, source_outlet, topic, headline, dek, sentiment, sentiment_label, body, status, published_at`

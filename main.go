@@ -119,6 +119,16 @@ func run() error {
 	}
 	editors := articles.NewEditors(articles.ReviewConfigFromEnv(), emailDirectory)
 	articlesHandler.EnableReview(articleStore, editors)
+	imageStore, err := uploads.NewImageStoreFromEnv()
+	switch {
+	case errors.Is(err, uploads.ErrUploadsNotConfigured):
+		slog.Info("Article picture uploads disabled", "reason", err.Error())
+	case err != nil:
+		return fmt.Errorf("article picture storage: %w", err)
+	default:
+		articlesHandler.EnablePictures(uploads.NewImageMirror(imageStore, nil))
+		articlesHandler.EnableArticleImages(imageStore)
+	}
 
 	editorMCPRoutes, err := newEditorMCPRoutes(clerkConfig, articleStore, editors)
 	if err != nil {
@@ -203,6 +213,7 @@ func run() error {
 	api.HandleFunc("PATCH /api/v1/review/articles/{id}", articlesHandler.Review)
 	api.HandleFunc("GET /api/v1/review/me", articlesHandler.Editor)
 	api.HandleFunc("PUT /api/v1/review/articles/{id}/content", articlesHandler.Edit)
+	api.HandleFunc("POST /api/v1/review/articles/images", articlesHandler.PictureUpload)
 	api.HandleFunc("POST /api/v1/listings", listingsHandler.Create)
 	api.HandleFunc("DELETE /api/v1/listings/{id}", listingsHandler.Delete)
 	if err := mountUploads(api); err != nil {
@@ -230,6 +241,7 @@ func run() error {
 	// One article, public like the feed (GET /api/v1/articles itself is
 	// mounted in routes()).
 	apiRoot.HandleFunc("GET /api/v1/articles/{slug}", articlesHandler.Article)
+	apiRoot.HandleFunc("GET /api/v1/article-images/{path...}", articlesHandler.ArticlePicture)
 	// Market data, public like the feed - the home page chart shows signed out.
 	apiRoot.HandleFunc("GET /api/v1/markets/{code}/rent", marketHandler.Rent)
 	apiRoot.HandleFunc("GET /api/v1/markets/{code}/layers", layerHandler.Layers)
@@ -319,12 +331,17 @@ func newEditorMCPRoutes(clerkConfig auth.ClerkConfig, store articles.EditorialSt
 	if err != nil {
 		return nil, err
 	}
-	handler := editormcp.NewHTTPHandler(
-		config,
-		editormcp.NewArticleToolsService(articles.NewEditorialService(store), config.SiteURL),
-		verifier,
-		editors,
-	)
+	tools := editormcp.NewArticleToolsService(articles.NewEditorialService(store), config.SiteURL)
+	pictures, err := uploads.NewImageMirrorFromEnv()
+	switch {
+	case errors.Is(err, uploads.ErrUploadsNotConfigured):
+		slog.Info("Editor MCP pictures need S3 storage, which is not configured", "reason", err.Error())
+	case err != nil:
+		return nil, fmt.Errorf("editor mcp picture storage: %w", err)
+	default:
+		tools = tools.WithPictures(pictures)
+	}
+	handler := editormcp.NewHTTPHandler(config, tools, verifier, editors)
 	resource, err := url.Parse(config.ResourceURL)
 	if err != nil {
 		return nil, fmt.Errorf("mcp resource url: %w", err)

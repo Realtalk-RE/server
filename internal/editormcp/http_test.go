@@ -186,7 +186,7 @@ func TestMCPEditorEditsAnArticle(t *testing.T) {
 		Topic:       "Local",
 		Headline:    "Old headline",
 		Dek:         "Old dek",
-		Body:        []articles.Block{{Text: "First paragraph."}},
+		Body:        []articles.Section{{Layout: articles.LayoutStack, Parts: []articles.Block{{Text: "First paragraph."}}}},
 		Status:      articles.StatusPublished,
 		SourceURL:   "https://source.example.com/story",
 		PublishedAt: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC),

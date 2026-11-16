@@ -32,24 +32,36 @@ type AccessTokenVerifier interface {
 	VerifyAccessToken(ctx context.Context, accessToken string) (auth.OAuthIdentity, error)
 }
 
-type BodyBlock struct {
-	Heading string `json:"heading,omitempty" jsonschema:"a section head; leave empty for a paragraph"`
-	Text    string `json:"text,omitempty" jsonschema:"a paragraph; leave empty for a section head"`
+type BodyImage struct {
+	URL     string `json:"url" jsonschema:"an https link to a public picture (JPEG, PNG or WebP, 10 MB at most); the server copies a new picture into its own storage when the article is saved; pictures already in the story are left as they are"`
+	Alt     string `json:"alt" jsonschema:"what the picture shows, for screen readers; required"`
+	Caption string `json:"caption,omitempty" jsonschema:"optional line shown under the picture"`
+}
+
+type BodyPart struct {
+	Heading string     `json:"heading,omitempty" jsonschema:"a section head; use only in a stack section"`
+	Text    string     `json:"text,omitempty" jsonschema:"a paragraph"`
+	Image   *BodyImage `json:"image,omitempty" jsonschema:"a picture; a part is a heading, a paragraph or a picture"`
+}
+
+type BodySection struct {
+	Layout string     `json:"layout" jsonschema:"stack (parts in order), image-left, image-right (one picture beside one paragraph), text-left or text-right (two paragraphs side by side)"`
+	Parts  []BodyPart `json:"parts"`
 }
 
 type ArticleView struct {
-	ID             string      `json:"id"`
-	Slug           string      `json:"slug"`
-	URL            string      `json:"url,omitempty"`
-	Status         string      `json:"status"`
-	Topic          string      `json:"topic"`
-	Headline       string      `json:"headline"`
-	Dek            string      `json:"dek"`
-	Body           []BodyBlock `json:"body"`
-	SourceURL      string      `json:"source_url"`
-	SourceOutlet   string      `json:"source_outlet"`
-	SentimentLabel string      `json:"sentiment_label,omitempty"`
-	PublishedAt    string      `json:"published_at"`
+	ID             string        `json:"id"`
+	Slug           string        `json:"slug"`
+	URL            string        `json:"url,omitempty"`
+	Status         string        `json:"status"`
+	Topic          string        `json:"topic"`
+	Headline       string        `json:"headline"`
+	Dek            string        `json:"dek"`
+	Body           []BodySection `json:"body"`
+	SourceURL      string        `json:"source_url"`
+	SourceOutlet   string        `json:"source_outlet"`
+	SentimentLabel string        `json:"sentiment_label,omitempty"`
+	PublishedAt    string        `json:"published_at"`
 }
 
 type ArticleSummary struct {
@@ -103,11 +115,11 @@ type ArticleOutput struct {
 }
 
 type UpdateArticleInput struct {
-	Article  string       `json:"article" jsonschema:"the article's id, its slug, or its link on the site"`
-	Topic    *string      `json:"topic,omitempty" jsonschema:"one of Local, Market, Policy, Rates, Investing; leave out to keep it"`
-	Headline *string      `json:"headline,omitempty" jsonschema:"leave out to keep the current headline"`
-	Dek      *string      `json:"dek,omitempty" jsonschema:"the summary under the headline; leave out to keep it"`
-	Body     *[]BodyBlock `json:"body,omitempty" jsonschema:"the whole story, in order; it replaces the current body; leave out to keep it"`
+	Article  string         `json:"article" jsonschema:"the article's id, its slug, or its link on the site"`
+	Topic    *string        `json:"topic,omitempty" jsonschema:"one of Local, Market, Policy, Rates, Investing; leave out to keep it"`
+	Headline *string        `json:"headline,omitempty" jsonschema:"leave out to keep the current headline"`
+	Dek      *string        `json:"dek,omitempty" jsonschema:"the summary under the headline; leave out to keep it"`
+	Body     *[]BodySection `json:"body,omitempty" jsonschema:"the whole story, in order; it replaces the current body; leave out to keep it"`
 }
 
 type SetStatusInput struct {

@@ -251,7 +251,7 @@ func TestEditRoute(t *testing.T) {
 		found      bool
 		wantStatus int
 	}{
-		{"save", editorID, `{"topic":"Rates","headline":"  New   headline ","dek":"Dek.","body":[{"heading":"Why"},{"text":"Because."},{"text":"  "}]}`, true, http.StatusOK},
+		{"save", editorID, `{"topic":"Rates","headline":"  New   headline ","dek":"Dek.","body":[{"layout":"stack","parts":[{"heading":"Why"},{"text":"Because."},{"text":"  "}]}]}`, true, http.StatusOK},
 		{"not an editor", "user_reader", `{"topic":"Rates","headline":"H","dek":"D","body":[]}`, true, http.StatusForbidden},
 		{"no headline", editorID, `{"topic":"Rates","headline":" ","dek":"D","body":[]}`, true, http.StatusBadRequest},
 		{"no dek", editorID, `{"topic":"Rates","headline":"H","dek":"","body":[]}`, true, http.StatusBadRequest},
@@ -281,9 +281,9 @@ func TestEditRoute(t *testing.T) {
 			if tc.wantStatus != http.StatusOK {
 				return
 			}
-			want := ArticleEdit{Topic: "Rates", Headline: "New headline", Dek: "Dek.", Body: []Block{{Heading: "Why"}, {Text: "Because."}}}
-			if fake.edited == nil || fake.edited.Headline != want.Headline || len(fake.edited.Body) != 2 ||
-				fake.edited.Body[0] != want.Body[0] || fake.edited.Body[1] != want.Body[1] {
+			want := ArticleEdit{Topic: "Rates", Headline: "New headline", Dek: "Dek.", Body: []Section{{Layout: LayoutStack, Parts: []Block{{Heading: "Why"}, {Text: "Because."}}}}}
+			if fake.edited == nil || fake.edited.Headline != want.Headline || len(fake.edited.Body) != 1 || len(fake.edited.Body[0].Parts) != 2 ||
+				fake.edited.Body[0].Parts[0] != want.Body[0].Parts[0] || fake.edited.Body[0].Parts[1] != want.Body[0].Parts[1] {
 				t.Fatalf("unexpected saved edit: %+v", fake.edited)
 			}
 			var out struct {

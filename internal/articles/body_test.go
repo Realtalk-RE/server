@@ -54,8 +54,8 @@ func TestBodyFromSectionsDropsHeadingOnlyAndCaps(t *testing.T) {
 }
 
 func TestBodyRoundTripAndReadMinutes(t *testing.T) {
-	blocks := []Block{{Heading: "Head"}, {Text: strings.Repeat("word ", 460)}}
-	if got := decodeBody(encodeBody(blocks)); len(got) != 2 || got[0].Heading != "Head" {
+	sections := []Section{{Layout: LayoutStack, Parts: []Block{{Heading: "Head"}, {Text: strings.Repeat("word ", 460)}}}}
+	if got := decodeBody(encodeBody(sections)); len(got) != 1 || len(got[0].Parts) != 2 || got[0].Parts[0].Heading != "Head" {
 		t.Fatalf("round trip lost blocks: %+v", got)
 	}
 	if string(encodeBody(nil)) != "[]" {
@@ -64,7 +64,7 @@ func TestBodyRoundTripAndReadMinutes(t *testing.T) {
 	if decodeBody([]byte("not json")) != nil {
 		t.Fatal("malformed body should decode as nil")
 	}
-	if got := readMinutes(Article{Headline: "h", Dek: "d", Body: blocks}); got != 3 {
+	if got := readMinutes(Article{Headline: "h", Dek: "d", Body: sections}); got != 3 {
 		t.Fatalf("readMinutes = %d, want 3", got)
 	}
 	if got := readMinutes(Article{Headline: "h"}); got != 1 {
