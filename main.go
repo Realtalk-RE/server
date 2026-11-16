@@ -27,6 +27,7 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/notifications"
 	"github.com/BetterGuests/BetterGuests-Server/internal/payments"
 	"github.com/BetterGuests/BetterGuests-Server/internal/podcasts"
+	"github.com/BetterGuests/BetterGuests-Server/internal/portfolio"
 	"github.com/BetterGuests/BetterGuests-Server/internal/uploads"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -187,6 +188,7 @@ func run() error {
 
 	// Landlord tools: manager reviews, what members paid, shared deals.
 	landlordHandler := landlord.NewHTTPHandler(landlord.NewService(landlord.NewPostgresStore(pool)))
+	portfolioHandler := portfolio.NewHTTPHandler(portfolio.NewService(portfolio.NewPostgresStore(pool)))
 
 	// "Would you buy this?" polls (/polls): members post a home, everyone
 	// votes Buy / Pass / Counter and may say why.
@@ -209,6 +211,7 @@ func run() error {
 	forumHandler.Routes(api)
 	dealPollHandler.Routes(api)
 	landlordHandler.Routes(api)
+	portfolioHandler.Routes(api)
 
 	// Forum reads are public (the feed is shown signed out, like articles)
 	// but still personalised when a session token is sent, so they sit in

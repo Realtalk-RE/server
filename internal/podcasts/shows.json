@@ -2,7 +2,7 @@
 	{
 		"id": "all",
 		"name": "All episodes",
-		"note": "Every full-length episode from David Greene's channel, newest first.",
+		"note": "Every full episode from David Greene's channel, across all four shows. Newest first.",
 		"tone": "blue",
 		"icon": "play",
 		"playlist_id": "UULFIjA0OsOnhxNI520ENsW8Yw"
@@ -10,7 +10,7 @@
 	{
 		"id": "david-greene-show",
 		"name": "The David Greene Show",
-		"note": "Long conversations with investors and agents, and Seeing Greene listener questions.",
+		"note": "David sits down with investors and agents who've built real wealth in real estate, and answers your questions on Seeing Greene.",
 		"tone": "blue",
 		"icon": "mic",
 		"playlist_id": "PLT5eTX1WTO-RVFPTH-fg7Xrtck3BhIFuH"
@@ -18,7 +18,7 @@
 	{
 		"id": "mortgage-monday",
 		"name": "Mortgage Monday",
-		"note": "Rates, loan programs and lender tactics, every Monday.",
+		"note": "Rates, loan programs and how lenders actually think. A new episode every Monday to help you finance your next deal.",
 		"tone": "teal",
 		"icon": "bank",
 		"playlist_id": "PLT5eTX1WTO-QJQhop5stuXObdRrYdyq2t"
@@ -26,7 +26,7 @@
 	{
 		"id": "real-talk-real-estate",
 		"name": "Real Talk Real Estate",
-		"note": "Market shifts and investing strategy, straight.",
+		"note": "Where the market is going and what to do about it. Straight talk on buying, holding and growing a rental portfolio.",
 		"tone": "orange",
 		"icon": "growth",
 		"playlist_id": "PLT5eTX1WTO-QwVDjdxO_HjYNm3E-hPt6x"
@@ -34,7 +34,7 @@
 	{
 		"id": "real-talk-realtor",
 		"name": "Real Talk Realtor",
-		"note": "What it takes to build a real estate sales business.",
+		"note": "For agents who want more deals. How to find clients, win listings and build a sales business that lasts.",
 		"tone": "purple",
 		"icon": "people",
 		"playlist_id": "PLT5eTX1WTO-QAj-mpJLGxjhjjHc_x-6dP"
