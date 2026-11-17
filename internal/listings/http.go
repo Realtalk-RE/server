@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
-	"github.com/BetterGuests/BetterGuests-Server/internal/uploads"
 	"github.com/google/uuid"
 )
 
@@ -23,21 +22,15 @@ type UseCases interface {
 	Create(ctx context.Context, actor uuid.UUID, input NewListing) (Listing, error)
 	Delete(ctx context.Context, actor uuid.UUID, id string) error
 	Lookup(ctx context.Context, query string) (PropertyDraft, error)
-	PhotoKey(ctx context.Context, id string) (string, error)
 }
 
 type HTTPHandler struct {
 	listings UseCases
-	photos   PhotoReader
 	now      func() time.Time
 }
 
 func NewHTTPHandler(listings UseCases) *HTTPHandler {
 	return &HTTPHandler{listings: listings, now: time.Now}
-}
-
-func (handler *HTTPHandler) EnablePhotos(photos PhotoReader) {
-	handler.photos = photos
 }
 
 type posterView struct {
@@ -93,6 +86,7 @@ type propertyDraftView struct {
 	RentEstimate int     `json:"rent_estimate"`
 	ListingURL   string  `json:"listing_url"`
 	ListingSite  string  `json:"listing_site"`
+	ImageURL     string  `json:"image_url"`
 }
 
 type sourceView struct {
@@ -119,7 +113,7 @@ type createListingRequest struct {
 	Units         int     `json:"units"`
 	RentEstimate  int     `json:"rent_estimate"`
 	ListingURL    string  `json:"listing_url"`
-	ImageKey      string  `json:"image_key"`
+	ImageURL      string  `json:"image_url"`
 }
 
 func (handler *HTTPHandler) Lookup(w http.ResponseWriter, r *http.Request) {
@@ -136,36 +130,6 @@ func (handler *HTTPHandler) Lookup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"property": propertyDraftView(draft)})
 }
 
-func (handler *HTTPHandler) Photo(w http.ResponseWriter, r *http.Request) {
-	if handler.photos == nil {
-		http.NotFound(w, r)
-		return
-	}
-	key, err := handler.listings.PhotoKey(r.Context(), r.PathValue("id"))
-	if errors.Is(err, ErrNotFound) {
-		http.NotFound(w, r)
-		return
-	}
-	if err != nil {
-		writeListingError(w, "read listing photo", err)
-		return
-	}
-	body, contentType, err := handler.photos.GetObject(r.Context(), key)
-	if errors.Is(err, uploads.ErrImageNotFound) {
-		http.NotFound(w, r)
-		return
-	}
-	if err != nil {
-		writeListingError(w, "read listing photo", err)
-		return
-	}
-	defer func() { _ = body.Close() }()
-	w.Header().Set("Content-Type", string(contentType))
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	_, _ = io.Copy(w, body)
-}
-
-// List handles GET /api/v1/listings?market=PHX&limit=50. Public.
 func (handler *HTTPHandler) List(w http.ResponseWriter, r *http.Request) {
 	code := r.URL.Query().Get("market")
 	if code == "" {
@@ -258,7 +222,7 @@ func (handler *HTTPHandler) Create(w http.ResponseWriter, r *http.Request) {
 		Units:         request.Units,
 		RentEstimate:  request.RentEstimate,
 		ListingURL:    request.ListingURL,
-		ImageKey:      request.ImageKey,
+		ImageURL:      request.ImageURL,
 	})
 	if err != nil {
 		writeListingError(w, "create listing", err)
@@ -310,7 +274,7 @@ func toListingView(listing Listing, now time.Time) listingView {
 		RentEstimate:  listing.RentEstimate,
 		ListingURL:    listing.ListingURL,
 		ListingSite:   listing.ListingSite,
-		ImageURL:      photoURL(listing),
+		ImageURL:      listing.ImageURL,
 		PostedBy: posterView{
 			Name:      listing.PostedBy.Name,
 			Handle:    listing.PostedBy.Handle,
@@ -318,13 +282,6 @@ func toListingView(listing Listing, now time.Time) listingView {
 			Meta:      listing.PostedBy.Meta,
 		},
 	}
-}
-
-func photoURL(listing Listing) string {
-	if listing.ImageKey == "" {
-		return ""
-	}
-	return "/api/v1/listings/" + listing.ID + "/photo"
 }
 
 func writeListingError(w http.ResponseWriter, action string, err error) {

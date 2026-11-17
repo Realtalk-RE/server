@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"math"
 	"net/url"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -38,6 +37,7 @@ const (
 type Service struct {
 	sale    SaleSource // nil when RENTCAST_API_KEY is unset
 	geocode Geocoder
+	images  ImageFinder
 	members MemberStore
 	now     func() time.Time
 	newID   func() uuid.UUID
@@ -162,9 +162,6 @@ func (service *Service) Create(ctx context.Context, actor uuid.UUID, input NewLi
 	if err != nil {
 		return Listing{}, err
 	}
-	if err := checkImageKey(clean.ImageKey, actor); err != nil {
-		return Listing{}, err
-	}
 	record := ListingRecord{ID: service.newID(), AuthorID: actor, NewListing: clean, CreatedAt: service.now()}
 	if err := service.members.Create(ctx, record); err != nil {
 		return Listing{}, err
@@ -181,19 +178,9 @@ func (service *Service) Delete(ctx context.Context, actor uuid.UUID, id string) 
 	return service.members.Delete(ctx, actor, listingID)
 }
 
-func (service *Service) PhotoKey(ctx context.Context, id string) (string, error) {
-	listingID, err := uuid.Parse(strings.TrimSpace(id))
-	if err != nil {
-		return "", ErrNotFound
-	}
-	listing, err := service.members.Get(ctx, listingID)
-	if err != nil {
-		return "", err
-	}
-	if listing.ImageKey == "" {
-		return "", ErrNotFound
-	}
-	return listing.ImageKey, nil
+func (service *Service) WithImageFinder(images ImageFinder) *Service {
+	service.images = images
+	return service
 }
 
 func (service *Service) WithGeocoder(geocoder Geocoder) *Service {
@@ -222,6 +209,7 @@ func (service *Service) Lookup(ctx context.Context, query string) (PropertyDraft
 		listingURL = found.ListingURL
 	}
 	return PropertyDraft{
+		ImageURL:     service.listingImage(ctx, listingURL),
 		Market:       market,
 		Title:        firstNonEmpty(found.Title, found.Address),
 		Address:      found.Address,
@@ -240,6 +228,18 @@ func (service *Service) Lookup(ctx context.Context, query string) (PropertyDraft
 		ListingURL:   listingURL,
 		ListingSite:  SiteName(listingURL),
 	}, nil
+}
+
+func (service *Service) listingImage(ctx context.Context, listingURL string) string {
+	if service.images == nil || listingURL == "" {
+		return ""
+	}
+	image, err := service.images.FindImage(ctx, listingURL)
+	if err != nil {
+		slog.Info("Listing photo not found", "site", SiteName(listingURL), "error", err)
+		return ""
+	}
+	return image
 }
 
 func (service *Service) locate(ctx context.Context, address string) (Listing, error) {
@@ -298,18 +298,6 @@ func (service *Service) lookupAddress(ctx context.Context, address string) (List
 	service.mu.Unlock()
 	return found, nil
 }
-
-func checkImageKey(key string, actor uuid.UUID) error {
-	if key == "" {
-		return nil
-	}
-	if !memberPhotoKey.MatchString(key) || !strings.HasPrefix(key, "users/"+actor.String()+"/") {
-		return invalid("the photo must be one you uploaded, as a JPEG, PNG or WebP")
-	}
-	return nil
-}
-
-var memberPhotoKey = regexp.MustCompile(`^users/[0-9a-f-]{36}/[0-9a-f-]{36}\.(jpg|png|webp)$`)
 
 func addressFromQuery(query string) (address string, listingURL string, err error) {
 	lower := strings.ToLower(query)
@@ -544,7 +532,7 @@ func validate(input NewListing) (NewListing, error) {
 	input.ZipCode = strings.TrimSpace(input.ZipCode)
 	input.PropertyType = strings.TrimSpace(input.PropertyType)
 	input.ListingURL = strings.TrimSpace(input.ListingURL)
-	input.ImageKey = strings.TrimSpace(input.ImageKey)
+	input.ImageURL = strings.TrimSpace(input.ImageURL)
 
 	switch {
 	case input.Title == "" || len([]rune(input.Title)) > 120:
@@ -581,6 +569,9 @@ func validate(input NewListing) (NewListing, error) {
 		if err := checkListingURL(input.ListingURL); err != nil {
 			return NewListing{}, err
 		}
+	}
+	if err := checkImageURL(input.ImageURL); err != nil {
+		return NewListing{}, err
 	}
 	return input, nil
 }

@@ -191,10 +191,7 @@ func run() error {
 	listingsHandler := listings.NewHTTPHandler(listings.NewService(
 		listings.NewRentCastSource(listings.ConfigFromEnv()),
 		listings.NewPostgresMemberStore(pool),
-	).WithGeocoder(listings.NewCensusGeocoder()))
-	if imageStore != nil {
-		listingsHandler.EnablePhotos(imageStore)
-	}
+	).WithGeocoder(listings.NewCensusGeocoder()).WithImageFinder(listings.NewPageImageFinder()))
 
 	podcastShows, err := podcasts.DefaultShows()
 	if err != nil {
@@ -281,7 +278,6 @@ func run() error {
 	apiRoot.HandleFunc("GET /api/v1/geo/reverse", geoHandler.Reverse)
 	apiRoot.HandleFunc("GET /api/v1/listings", listingsHandler.List)
 	apiRoot.HandleFunc("GET /api/v1/listings/{id}", listingsHandler.Get)
-	apiRoot.HandleFunc("GET /api/v1/listings/{id}/photo", listingsHandler.Photo)
 	apiRoot.Handle("GET /api/v1/listings/lookup", authenticator.Middleware(http.HandlerFunc(listingsHandler.Lookup)))
 	apiRoot.Handle("/", authenticator.Middleware(api))
 

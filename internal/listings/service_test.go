@@ -92,7 +92,7 @@ func (store *fakeStore) Get(ctx context.Context, id uuid.UUID) (Listing, error) 
 
 func (store *fakeStore) Create(ctx context.Context, record ListingRecord) error {
 	store.created = append(store.created, record)
-	store.listings = append(store.listings, Listing{ID: record.ID.String(), Source: SourceMember, Market: record.Market, Title: record.Title, ImageKey: record.ImageKey})
+	store.listings = append(store.listings, Listing{ID: record.ID.String(), Source: SourceMember, Market: record.Market, Title: record.Title, ImageURL: record.ImageURL})
 	return nil
 }
 
@@ -429,32 +429,31 @@ func TestLookupWithoutRentCastKey(t *testing.T) {
 	}
 }
 
-func TestCreateKeepsTheMembersOwnPhoto(t *testing.T) {
+func TestCreateKeepsAPhotoFromTheListingSite(t *testing.T) {
 	store := &fakeStore{}
-	actor := uuid.New()
 	input := validListing()
-	input.ImageKey = "users/" + actor.String() + "/" + uuid.NewString() + ".jpg"
-	if _, err := NewService(nil, store).Create(context.Background(), actor, input); err != nil {
+	input.ImageURL = "https://photos.zillowstatic.com/fp/abc-p_e.jpg"
+	if _, err := NewService(nil, store).Create(context.Background(), uuid.New(), input); err != nil {
 		t.Fatal(err)
 	}
-	if store.created[0].ImageKey != input.ImageKey {
-		t.Fatalf("image key = %q", store.created[0].ImageKey)
+	if store.created[0].ImageURL != input.ImageURL {
+		t.Fatalf("image url = %q", store.created[0].ImageURL)
 	}
 }
 
-func TestCreateRejectsPhotosTheMemberDidNotUpload(t *testing.T) {
-	actor := uuid.New()
+func TestCreateRejectsPhotosNotFromAListingSite(t *testing.T) {
 	cases := map[string]string{
-		"someone else's":  "users/" + uuid.NewString() + "/" + uuid.NewString() + ".jpg",
-		"a pdf":           "users/" + actor.String() + "/" + uuid.NewString() + ".pdf",
-		"outside uploads": "articles/" + uuid.NewString() + "/0123456789abcdef.jpg",
-		"a full url":      "https://evil.example.com/x.jpg",
+		"another site":     "https://evil.example.com/x.jpg",
+		"a lookalike host": "https://zillowstatic.com.evil.example.com/x.jpg",
+		"plain http":       "http://photos.zillowstatic.com/x.jpg",
+		"credentials":      "https://user:pw@photos.zillowstatic.com/x.jpg",
+		"an upload key":    "users/" + uuid.NewString() + "/" + uuid.NewString() + ".jpg",
 	}
-	for name, key := range cases {
+	for name, image := range cases {
 		t.Run(name, func(t *testing.T) {
 			input := validListing()
-			input.ImageKey = key
-			_, err := NewService(nil, &fakeStore{}).Create(context.Background(), actor, input)
+			input.ImageURL = image
+			_, err := NewService(nil, &fakeStore{}).Create(context.Background(), uuid.New(), input)
 			if !errors.Is(err, ErrInvalidListing) {
 				t.Fatalf("err = %v, want ErrInvalidListing", err)
 			}
@@ -462,20 +461,58 @@ func TestCreateRejectsPhotosTheMemberDidNotUpload(t *testing.T) {
 	}
 }
 
-func TestPhotoKeyOnlyForListingsWithAPhoto(t *testing.T) {
-	withPhoto, withoutPhoto := uuid.New(), uuid.New()
-	store := &fakeStore{listings: []Listing{
-		{ID: withPhoto.String(), ImageKey: "users/a/b.jpg"},
-		{ID: withoutPhoto.String()},
-	}}
-	service := NewService(nil, store)
-	if key, err := service.PhotoKey(context.Background(), withPhoto.String()); err != nil || key != "users/a/b.jpg" {
-		t.Fatalf("key = %q err = %v", key, err)
+type fakeImages struct {
+	image string
+	err   error
+	asked []string
+}
+
+func (images *fakeImages) FindImage(ctx context.Context, listingURL string) (string, error) {
+	images.asked = append(images.asked, listingURL)
+	return images.image, images.err
+}
+
+func TestLookupCarriesThePhotoFromTheListingPage(t *testing.T) {
+	link := "https://www.zillow.com/homedetails/1234-E-Main-St-Mesa-AZ-85201/12345_zpid/"
+	sale := &fakeSale{rent: 2450, byAddress: map[string]Listing{"1234 E Main St Mesa, AZ 85201": mesaLookupFixture()}}
+	images := &fakeImages{image: "https://photos.zillowstatic.com/fp/abc-p_e.jpg"}
+	draft, err := NewService(sale, &fakeStore{}).WithImageFinder(images).Lookup(context.Background(), link)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, id := range []string{withoutPhoto.String(), "rc-1"} {
-		if _, err := service.PhotoKey(context.Background(), id); !errors.Is(err, ErrNotFound) {
-			t.Errorf("PhotoKey(%q) err = %v, want ErrNotFound", id, err)
+	if draft.ImageURL != images.image || len(images.asked) != 1 || images.asked[0] != link {
+		t.Fatalf("image = %q asked = %v", draft.ImageURL, images.asked)
+	}
+}
+
+func TestLookupWithoutAPhotoStillSucceeds(t *testing.T) {
+	link := "https://www.zillow.com/homedetails/1234-E-Main-St-Mesa-AZ-85201/12345_zpid/"
+	sale := &fakeSale{rent: 2450, byAddress: map[string]Listing{"1234 E Main St Mesa, AZ 85201": mesaLookupFixture()}}
+	images := &fakeImages{err: errors.New("blocked")}
+	draft, err := NewService(sale, &fakeStore{}).WithImageFinder(images).Lookup(context.Background(), link)
+	if err != nil || draft.ImageURL != "" {
+		t.Fatalf("image = %q err = %v", draft.ImageURL, err)
+	}
+}
+
+func TestSocialImageReadsTheListingPagePhoto(t *testing.T) {
+	cases := map[string]string{
+		"og image":          `<head><meta property="og:image" content="https://photos.zillowstatic.com/a.jpg"></head>`,
+		"content first":     `<meta content="https://photos.zillowstatic.com/a.jpg" property="og:image"/>`,
+		"escaped ampersand": `<meta property='og:image' content='https://photos.zillowstatic.com/a.jpg?x=1&amp;y=2'>`,
+	}
+	want := map[string]string{
+		"og image":          "https://photos.zillowstatic.com/a.jpg",
+		"content first":     "https://photos.zillowstatic.com/a.jpg",
+		"escaped ampersand": "https://photos.zillowstatic.com/a.jpg?x=1&y=2",
+	}
+	for name, page := range cases {
+		if got := socialImage(page); got != want[name] {
+			t.Errorf("%s: got %q, want %q", name, got, want[name])
 		}
+	}
+	if got := socialImage(`<meta name="description" content="nice home">`); got != "" {
+		t.Errorf("page without a photo gave %q", got)
 	}
 }
 

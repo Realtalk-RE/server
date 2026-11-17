@@ -25,7 +25,7 @@ const listingColumns = `
 	SELECT l.id, l.market, l.title, l.address, l.city, l.state, l.zip_code,
 	       l.latitude, l.longitude, l.price, l.original_price, l.bedrooms,
 	       l.bathrooms::float8, l.square_feet, l.property_type, l.units,
-	       l.rent_estimate, l.listing_url, l.image_key, l.created_at,
+	       l.rent_estimate, l.listing_url, l.image_url, l.created_at,
 	       pr.handle, pr.avatar_url, pr.created_at
 	FROM app.listings l
 	JOIN app.profiles pr ON pr.id = l.author_id`
@@ -89,12 +89,12 @@ func (store *PostgresMemberStore) Create(ctx context.Context, record ListingReco
 			INSERT INTO app.listings (
 			    id, author_id, market, title, address, city, state, zip_code,
 			    latitude, longitude, price, original_price, bedrooms, bathrooms,
-			    square_feet, property_type, units, rent_estimate, listing_url, image_key, created_at
+			    square_feet, property_type, units, rent_estimate, listing_url, image_url, created_at
 			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
 			record.ID, record.AuthorID, string(record.Market), record.Title, record.Address, record.City,
 			record.State, record.ZipCode, record.Latitude, record.Longitude, record.Price,
 			record.OriginalPrice, record.Bedrooms, record.Bathrooms, record.SquareFeet,
-			record.PropertyType, record.Units, record.RentEstimate, record.ListingURL, record.ImageKey, record.CreatedAt,
+			record.PropertyType, record.Units, record.RentEstimate, record.ListingURL, record.ImageURL, record.CreatedAt,
 		)
 		return err
 	})
@@ -184,7 +184,7 @@ func scanListing(row pgx.Row) (Listing, error) {
 		&id, &market, &listing.Title, &listing.Address, &listing.City, &listing.State, &listing.ZipCode,
 		&listing.Latitude, &listing.Longitude, &listing.Price, &listing.OriginalPrice, &bedrooms,
 		&listing.Bathrooms, &listing.SquareFeet, &listing.PropertyType, &units,
-		&listing.RentEstimate, &listing.ListingURL, &listing.ImageKey, &listing.ListedAt,
+		&listing.RentEstimate, &listing.ListingURL, &listing.ImageURL, &listing.ListedAt,
 		&listing.PostedBy.Handle, &listing.PostedBy.AvatarURL, &memberSince,
 	)
 	if err != nil {

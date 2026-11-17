@@ -7,11 +7,9 @@ package listings
 import (
 	"context"
 	"errors"
-	"io"
 	"strings"
 	"time"
 
-	"github.com/BetterGuests/BetterGuests-Server/internal/uploads"
 	"github.com/google/uuid"
 )
 
@@ -84,7 +82,7 @@ type Listing struct {
 	RentEstimate  int
 	ListingURL    string
 	ListingSite   string
-	ImageKey      string
+	ImageURL      string
 	PostedBy      Poster
 }
 
@@ -115,7 +113,7 @@ type NewListing struct {
 	Units         int
 	RentEstimate  int
 	ListingURL    string
-	ImageKey      string
+	ImageURL      string
 }
 
 type PropertyDraft struct {
@@ -136,10 +134,7 @@ type PropertyDraft struct {
 	RentEstimate int
 	ListingURL   string
 	ListingSite  string
-}
-
-type PhotoReader interface {
-	GetObject(ctx context.Context, key string) (io.ReadCloser, uploads.ContentType, error)
+	ImageURL     string
 }
 
 const (
