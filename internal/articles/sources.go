@@ -15,14 +15,21 @@ const (
 
 // Source is one place the worker pulls news from.
 type Source struct {
-	Name string `json:"name"`
-	Kind string `json:"kind"`
-	// URL is the feed URL for a feed, or the numeric list ID for an X list.
-	URL string `json:"url"`
-	// Broad marks a source that isn't only real estate (a general news search,
-	// an X list). Its items must mention a real estate term to be kept; a trade
-	// outlet's items are all kept.
-	Broad bool `json:"broad"`
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	URL    string `json:"url"`
+	Broad  bool   `json:"broad"`
+	Outlet string `json:"outlet,omitempty"`
+}
+
+func (source Source) labelOutlet(items []FeedItem) []FeedItem {
+	if source.Outlet == "" {
+		return items
+	}
+	for i := range items {
+		items[i].SourceOutlet = source.Outlet
+	}
+	return items
 }
 
 //go:embed sources.json

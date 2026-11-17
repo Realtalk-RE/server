@@ -26,5 +26,71 @@
 		"name": "GlobeSt, PERE and The Real Deal via Google News (their own feeds block readers)",
 		"kind": "feed",
 		"url": "https://news.google.com/rss/search?q=%28site%3Aglobest.com+OR+site%3Apei-privaterealestate.com+OR+site%3Atherealdeal.com%29+when%3A7d&hl=en-US&gl=US&ceid=US:en"
+	},
+	{
+		"name": "Realtor.com News",
+		"kind": "feed",
+		"url": "https://www.realtor.com/news/feed/",
+		"outlet": "Realtor.com"
+	},
+	{
+		"name": "Inman",
+		"kind": "feed",
+		"url": "https://www.inman.com/feed/",
+		"outlet": "Inman"
+	},
+	{
+		"name": "HousingWire",
+		"kind": "feed",
+		"url": "https://www.housingwire.com/feed/",
+		"outlet": "HousingWire"
+	},
+	{
+		"name": "CNBC Real Estate",
+		"kind": "feed",
+		"url": "https://www.cnbc.com/id/10000115/device/rss/rss.html",
+		"outlet": "CNBC"
+	},
+	{
+		"name": "Redfin News",
+		"kind": "feed",
+		"url": "https://www.redfin.com/news/feed/",
+		"outlet": "Redfin"
+	},
+	{
+		"name": "Connect CRE",
+		"kind": "feed",
+		"url": "https://www.connectcre.com/feed/",
+		"outlet": "Connect CRE"
+	},
+	{
+		"name": "Commercial Observer",
+		"kind": "feed",
+		"url": "https://commercialobserver.com/feed/",
+		"outlet": "Commercial Observer"
+	},
+	{
+		"name": "Mortgage News Daily",
+		"kind": "feed",
+		"url": "https://www.mortgagenewsdaily.com/rss/full",
+		"outlet": "Mortgage News Daily"
+	},
+	{
+		"name": "RISMedia",
+		"kind": "feed",
+		"url": "https://www.rismedia.com/feed/",
+		"outlet": "RISMedia"
+	},
+	{
+		"name": "REBusinessOnline",
+		"kind": "feed",
+		"url": "https://rebusinessonline.com/feed/",
+		"outlet": "REBusinessOnline"
+	},
+	{
+		"name": "Curbed",
+		"kind": "feed",
+		"url": "https://www.curbed.com/rss/index.xml",
+		"outlet": "Curbed"
 	}
 ]

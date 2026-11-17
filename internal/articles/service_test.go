@@ -101,6 +101,23 @@ func TestIngestPublishesNewItemsWithoutReview(t *testing.T) {
 	}
 }
 
+func TestIngestNamesTheOutletFromTheSourceWhenSet(t *testing.T) {
+	fetcher := &fakeFetcher{itemsByFeed: map[string][]FeedItem{
+		"https://feed.test/a": {{SourceURL: "https://example.test/new", Title: "New item about Phoenix rents", SourceOutlet: "News | Real Estate News & Insights | example.com"}},
+	}}
+	store := &fakeStore{existing: map[string]bool{}}
+
+	service := NewArticleService(fetcher, &fakeRewriter{}, store)
+	service.Ingest(context.Background(), []Source{{Name: "Example", Kind: SourceKindFeed, URL: "https://feed.test/a", Outlet: "Example.com"}})
+
+	if len(store.inserted) != 1 {
+		t.Fatalf("expected 1 insert, got %d", len(store.inserted))
+	}
+	if got := store.inserted[0].SourceOutlet; got != "Example.com" {
+		t.Fatalf("expected the source's outlet name, got %q", got)
+	}
+}
+
 func TestIngestContinuesPastOneBadFeed(t *testing.T) {
 	fetcher := &fakeFetcher{
 		itemsByFeed: map[string][]FeedItem{

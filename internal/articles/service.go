@@ -89,7 +89,7 @@ func (service *ArticleService) Ingest(ctx context.Context, sources []Source) Ing
 			continue
 		}
 		stats.Fetched += len(items)
-		kept := service.keep(source, items, &stats)
+		kept := service.keep(source, source.labelOutlet(items), &stats)
 		slog.Info("Fetched source", "source", source.Name, "items", len(items), "kept", len(kept))
 		candidates = append(candidates, kept...)
 	}
