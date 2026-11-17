@@ -2,11 +2,14 @@ package forums
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
 	"math"
 	"math/rand/v2"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -29,6 +32,7 @@ var (
 	ErrInvalidQuery   = errors.New("invalid query")
 	ErrForbidden      = errors.New("you can only change your own content")
 	ErrNotFound       = errors.New("not found")
+	ErrInvalidBanner  = errors.New("banner must be a JPG, PNG or WebP image under 1 MB")
 	ErrHandleTaken    = errors.New("that handle is taken")
 	ErrProfileMissing = errors.New("pick a handle before posting")
 	ErrPollClosed     = errors.New("this poll has ended")
@@ -67,16 +71,17 @@ var (
 // ForumService owns the forum use cases: profiles, posts, threads, replies,
 // reactions, reposts, shares and polls.
 type ForumService struct {
-	store  ForumStore
-	people PersonDirectory // nil: new members start as member_NNNN with no photo
-	now    func() time.Time
-	newID  func() uuid.UUID
-	digits func(n int) string // n random decimal digits
+	store      ForumStore
+	people     PersonDirectory // nil: new members start as member_NNNN with no photo
+	now        func() time.Time
+	newID      func() uuid.UUID
+	digits     func(n int) string // n random decimal digits
+	pickAvatar func(n int) int
 }
 
 // NewForumService returns a forum service backed by store.
 func NewForumService(store ForumStore) *ForumService {
-	return &ForumService{store: store, now: time.Now, newID: uuid.New, digits: randomDigits}
+	return &ForumService{store: store, now: time.Now, newID: uuid.New, digits: randomDigits, pickAvatar: randomDefaultAvatarIndex}
 }
 
 // WithPeople lets the service read a new member's email and photo from the
@@ -106,8 +111,11 @@ func (service *ForumService) Profile(ctx context.Context, actor uuid.UUID) (Prof
 		email = person.VerifiedEmails[0]
 	}
 	avatar := person.ImageURL
-	if avatar != "" && !validImageURL(avatar) {
+	if avatar != "" && (!validImageURL(avatar) || isPlaceholderPhoto(avatar)) {
 		avatar = ""
+	}
+	if avatar == "" {
+		avatar = DefaultAvatarToken(service.pickAvatar(DefaultAvatarCount))
 	}
 	base := HandleFromEmail(email)
 	for attempt := 0; attempt < handleAttempts; attempt++ {
@@ -191,6 +199,35 @@ func randomDigits(n int) string {
 		b.WriteByte(byte('0' + rand.IntN(10)))
 	}
 	return b.String()
+}
+
+func bannerContentType(image []byte) string {
+	switch detected := http.DetectContentType(image); detected {
+	case "image/jpeg", "image/png", "image/webp":
+		return detected
+	default:
+		return ""
+	}
+}
+
+func (service *ForumService) SetBanner(ctx context.Context, actor uuid.UUID, image []byte) error {
+	contentType := bannerContentType(image)
+	if contentType == "" || len(image) > MaxBannerBytes {
+		return ErrInvalidBanner
+	}
+	return service.store.SetBanner(ctx, actor, Banner{ContentType: contentType, Image: image})
+}
+
+func (service *ForumService) RemoveBanner(ctx context.Context, actor uuid.UUID) error {
+	return service.store.DeleteBanner(ctx, actor)
+}
+
+func (service *ForumService) Banner(ctx context.Context, handle string) (Banner, error) {
+	clean := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(handle), "@"))
+	if !handlePattern.MatchString(clean) {
+		return Banner{}, ErrNotFound
+	}
+	return service.store.GetBanner(ctx, clean)
 }
 
 func (service *ForumService) SaveProfile(ctx context.Context, actor uuid.UUID, input ProfileInput) (Profile, error) {
@@ -391,6 +428,16 @@ func (service *ForumService) Share(ctx context.Context, actor, postID uuid.UUID)
 	return service.store.AddShare(ctx, actor, service.newID(), postID)
 }
 
+// RecordView counts one view of a post per browser. The cookie token is
+// hashed before it is stored, so the table never holds a usable session id.
+func (service *ForumService) RecordView(ctx context.Context, viewer, postID uuid.UUID, token string) error {
+	if token == "" {
+		return ErrInvalidPost
+	}
+	digest := sha256.Sum256([]byte(token))
+	return service.store.AddView(ctx, viewer, postID, hex.EncodeToString(digest[:]))
+}
+
 // Vote sets the actor's vote in a poll, replacing any earlier vote, while
 // the poll is open.
 func (service *ForumService) Vote(ctx context.Context, actor, pollID, optionID uuid.UUID) error {
@@ -422,8 +469,8 @@ func validateProfileInput(actor uuid.UUID, handle, avatarURL string) (Profile, e
 		return Profile{}, ErrInvalidProfile
 	}
 	cleanAvatar := strings.TrimSpace(avatarURL)
-	if cleanAvatar != "" && !validImageURL(cleanAvatar) {
-		return Profile{}, fmt.Errorf("%w: avatar must be an https URL", ErrInvalidProfile)
+	if cleanAvatar != "" && !validDefaultAvatar(cleanAvatar) && !validImageURL(cleanAvatar) {
+		return Profile{}, fmt.Errorf("%w: avatar must be an https URL or a default avatar", ErrInvalidProfile)
 	}
 	return Profile{AccountID: actor, Handle: cleanHandle, AvatarURL: cleanAvatar}, nil
 }

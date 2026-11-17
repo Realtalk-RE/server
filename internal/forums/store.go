@@ -42,7 +42,8 @@ const postColumns = `
 	       rc.likes, rc.bulls, rc.bears, COALESCE(rc.mine, ''),
 	       (SELECT count(*) FROM app.posts c WHERE c.parent_id = p.id),
 	       rp.total, COALESCE(rp.mine, false),
-	       (SELECT count(*) FROM app.shares s WHERE s.post_id = p.id)
+	       (SELECT count(*) FROM app.shares s WHERE s.post_id = p.id),
+	       (SELECT count(*) FROM app.post_views v WHERE v.post_id = p.id)
 	FROM app.posts p
 	JOIN app.profiles pr ON pr.id = p.author_id
 	CROSS JOIN LATERAL (
@@ -62,9 +63,11 @@ func (store *PostgresForumStore) GetProfile(ctx context.Context, accountID uuid.
 	err := db.WithUserTx(ctx, store.DB, accountID.String(), func(tx pgx.Tx) error {
 		return tx.QueryRow(
 			ctx,
-			`SELECT handle, avatar_url, display_name, bio, location FROM app.profiles WHERE id = $1`,
+			`SELECT handle, avatar_url, display_name, bio, location,
+			        COALESCE((SELECT extract(epoch FROM b.updated_at)::bigint FROM app.profile_banners b WHERE b.profile_id = app.profiles.id), 0)
+			 FROM app.profiles WHERE id = $1`,
 			accountID,
-		).Scan(&profile.Handle, &profile.AvatarURL, &profile.DisplayName, &profile.Bio, &profile.Location)
+		).Scan(&profile.Handle, &profile.AvatarURL, &profile.DisplayName, &profile.Bio, &profile.Location, &profile.BannerVersion)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Profile{}, ErrNotFound
@@ -81,10 +84,11 @@ func (store *PostgresForumStore) GetPublicProfile(ctx context.Context, handle st
 		return tx.QueryRow(
 			ctx,
 			`SELECT pr.handle, pr.avatar_url, pr.display_name, pr.bio, pr.location, pr.created_at,
-			        (SELECT count(*) FROM app.posts p WHERE p.author_id = pr.id AND p.parent_id IS NULL AND p.article_id IS NULL)
+			        (SELECT count(*) FROM app.posts p WHERE p.author_id = pr.id AND p.parent_id IS NULL AND p.article_id IS NULL),
+			        COALESCE((SELECT extract(epoch FROM b.updated_at)::bigint FROM app.profile_banners b WHERE b.profile_id = pr.id), 0)
 			 FROM app.profiles pr WHERE pr.handle = $1`,
 			handle,
-		).Scan(&profile.Handle, &profile.AvatarURL, &profile.DisplayName, &profile.Bio, &profile.Location, &profile.JoinedAt, &profile.Posts)
+		).Scan(&profile.Handle, &profile.AvatarURL, &profile.DisplayName, &profile.Bio, &profile.Location, &profile.JoinedAt, &profile.Posts, &profile.BannerVersion)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PublicProfile{}, ErrNotFound
@@ -93,6 +97,66 @@ func (store *PostgresForumStore) GetPublicProfile(ctx context.Context, handle st
 		return PublicProfile{}, fmt.Errorf("get public profile: %w", err)
 	}
 	return profile, nil
+}
+
+func (store *PostgresForumStore) SetBanner(ctx context.Context, actor uuid.UUID, banner Banner) error {
+	err := db.WithUserTx(ctx, store.DB, actor.String(), func(tx pgx.Tx) error {
+		tag, err := tx.Exec(
+			ctx,
+			`INSERT INTO app.profile_banners (profile_id, content_type, image, updated_at)
+			 SELECT id, $2, $3, now() FROM app.profiles WHERE id = $1
+			 ON CONFLICT (profile_id) DO UPDATE
+			 SET content_type = EXCLUDED.content_type, image = EXCLUDED.image, updated_at = now()`,
+			actor,
+			banner.ContentType,
+			banner.Image,
+		)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrProfileMissing
+		}
+		return nil
+	})
+	if errors.Is(err, ErrProfileMissing) {
+		return err
+	}
+	if err != nil {
+		return fmt.Errorf("set banner: %w", err)
+	}
+	return nil
+}
+
+func (store *PostgresForumStore) DeleteBanner(ctx context.Context, actor uuid.UUID) error {
+	err := db.WithUserTx(ctx, store.DB, actor.String(), func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `DELETE FROM app.profile_banners WHERE profile_id = $1`, actor)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("delete banner: %w", err)
+	}
+	return nil
+}
+
+func (store *PostgresForumStore) GetBanner(ctx context.Context, handle string) (Banner, error) {
+	var banner Banner
+	err := store.withViewerTx(ctx, uuid.Nil, func(tx pgx.Tx) error {
+		return tx.QueryRow(
+			ctx,
+			`SELECT b.content_type, b.image, b.updated_at
+			 FROM app.profile_banners b JOIN app.profiles pr ON pr.id = b.profile_id
+			 WHERE pr.handle = $1`,
+			handle,
+		).Scan(&banner.ContentType, &banner.Image, &banner.UpdatedAt)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Banner{}, ErrNotFound
+	}
+	if err != nil {
+		return Banner{}, fmt.Errorf("get banner: %w", err)
+	}
+	return banner, nil
 }
 
 func (store *PostgresForumStore) UpsertProfile(ctx context.Context, profile Profile) error {
@@ -442,6 +506,39 @@ func (store *PostgresForumStore) AddShare(ctx context.Context, actor, shareID, p
 	return translateOwnedWrite("add share", err)
 }
 
+// AddView records that the browser behind viewerKey saw postID; each key
+// counts once per post, signed in or not.
+func (store *PostgresForumStore) AddView(ctx context.Context, viewer, postID uuid.UUID, viewerKey string) error {
+	record := func(tx pgx.Tx) error {
+		_, err := tx.Exec(
+			ctx,
+			`INSERT INTO app.post_views (post_id, viewer_key) VALUES ($1, $2)
+			 ON CONFLICT (post_id, viewer_key) DO NOTHING`,
+			postID, viewerKey,
+		)
+		return err
+	}
+	var err error
+	if viewer != uuid.Nil {
+		err = db.WithUserTx(ctx, store.DB, viewer.String(), record)
+	} else {
+		err = store.recordAnonymously(ctx, record)
+	}
+	return translateOwnedWrite("add view", err)
+}
+
+func (store *PostgresForumStore) recordAnonymously(ctx context.Context, record func(pgx.Tx) error) error {
+	tx, err := store.DB.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return fmt.Errorf("begin write transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	if err := record(tx); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 // SetVote creates or changes the actor's vote in pollID while it is open.
 // An option from another poll returns ErrInvalidPoll.
 func (store *PostgresForumStore) SetVote(ctx context.Context, actor, voteID, pollID, optionID uuid.UUID, at time.Time) error {
@@ -563,7 +660,7 @@ func scanPost(row pgx.CollectableRow) (Post, error) {
 	var parentID, articleID *uuid.UUID
 	var category, sentiment, mine string
 	var embed []byte
-	var likes, bulls, bears, replies, reposts, shares int64
+	var likes, bulls, bears, replies, reposts, shares, views int64
 	if err := row.Scan(
 		&post.ID, &post.AuthorID, &parentID, &articleID, &post.Handle, &post.AvatarURL,
 		&category, &post.CityLabel, &sentiment, &post.Body, &embed,
@@ -572,6 +669,7 @@ func scanPost(row pgx.CollectableRow) (Post, error) {
 		&replies,
 		&reposts, &post.Reposted,
 		&shares,
+		&views,
 	); err != nil {
 		return Post{}, err
 	}
@@ -588,6 +686,7 @@ func scanPost(row pgx.CollectableRow) (Post, error) {
 	post.Replies = int(replies)
 	post.Reposts = int(reposts)
 	post.Shares = int(shares)
+	post.Views = int(views)
 	decoded, err := decodeEmbed(embed)
 	if err != nil {
 		return Post{}, err

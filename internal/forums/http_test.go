@@ -47,6 +47,16 @@ func (stub *useCasesStub) PublicProfile(_ context.Context, viewer uuid.UUID, han
 	stub.feedUser = viewer
 	return PublicProfile{Handle: handle, JoinedAt: fixedNow, Posts: 1}, []Post{stub.post}, stub.err
 }
+func (stub *useCasesStub) Banner(context.Context, string) (Banner, error) {
+	return Banner{ContentType: "image/png", Image: []byte("png-bytes")}, stub.err
+}
+func (stub *useCasesStub) SetBanner(_ context.Context, _ uuid.UUID, image []byte) error {
+	stub.body = string(image)
+	return stub.err
+}
+func (stub *useCasesStub) Profile(context.Context, uuid.UUID) (Profile, error) {
+	return Profile{Handle: "jason", BannerVersion: 42}, stub.err
+}
 func (stub *useCasesStub) Post(context.Context, uuid.UUID, uuid.UUID) (Post, error) {
 	return stub.post, stub.err
 }
@@ -303,5 +313,87 @@ func TestReplyToUnpublishedArticleIsNotFound(t *testing.T) {
 	response := serve(t, stub, uuid.New(), http.MethodPost, "/api/v1/articles/"+uuid.NewString()+"/replies", `{"body":"x"}`)
 	if response.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", response.Code)
+	}
+}
+
+func (stub *useCasesStub) RecordView(_ context.Context, _, _ uuid.UUID, token string) error {
+	stub.body = token
+	return stub.err
+}
+
+func TestViewMintsViewerCookieOnce(t *testing.T) {
+	stub := &useCasesStub{post: Post{ID: uuid.New()}}
+	mux := http.NewServeMux()
+	NewHTTPHandler(stub).PublicRoutes(mux)
+	path := "/api/v1/posts/" + stub.post.ID.String() + "/view"
+
+	first := httptest.NewRecorder()
+	mux.ServeHTTP(first, httptest.NewRequest(http.MethodPost, path, nil))
+	cookies := first.Result().Cookies()
+	if first.Code != http.StatusOK || len(cookies) != 1 || cookies[0].Name != viewerCookieName || !cookies[0].HttpOnly {
+		t.Fatalf("first view: status %d cookies %v", first.Code, cookies)
+	}
+
+	again := httptest.NewRequest(http.MethodPost, path, nil)
+	again.AddCookie(cookies[0])
+	second := httptest.NewRecorder()
+	mux.ServeHTTP(second, again)
+	if len(second.Result().Cookies()) != 0 || stub.body != cookies[0].Value {
+		t.Fatalf("second view reissued the cookie or used a different token")
+	}
+}
+
+func TestViewReplacesMalformedViewerCookie(t *testing.T) {
+	stub := &useCasesStub{post: Post{ID: uuid.New()}}
+	mux := http.NewServeMux()
+	NewHTTPHandler(stub).PublicRoutes(mux)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/posts/"+stub.post.ID.String()+"/view", nil)
+	request.AddCookie(&http.Cookie{Name: viewerCookieName, Value: "not-a-token"})
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, request)
+	if len(recorder.Result().Cookies()) != 1 {
+		t.Fatal("a malformed viewer cookie was accepted")
+	}
+}
+
+func TestGetBannerServesImageWithImmutableCaching(t *testing.T) {
+	rec := serve(t, &useCasesStub{}, uuid.Nil, http.MethodGet, "/api/v1/profiles/jason/banner", "")
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" {
+		t.Fatalf("got %d %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	if !strings.Contains(rec.Header().Get("Cache-Control"), "immutable") || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("headers %v", rec.Header())
+	}
+}
+
+func TestGetBannerUnknownHandleIsNotFound(t *testing.T) {
+	rec := serve(t, &useCasesStub{err: ErrNotFound}, uuid.Nil, http.MethodGet, "/api/v1/profiles/nobody/banner", "")
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("got %d", rec.Code)
+	}
+}
+
+func TestPutBannerRequiresSignIn(t *testing.T) {
+	rec := serve(t, &useCasesStub{}, uuid.Nil, http.MethodPut, "/api/v1/me/profile/banner", "x")
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("got %d", rec.Code)
+	}
+}
+
+func TestPutBannerReturnsProfileWithVersionedBannerURL(t *testing.T) {
+	stub := &useCasesStub{}
+	rec := serve(t, stub, uuid.New(), http.MethodPut, "/api/v1/me/profile/banner", "raw-image")
+	if rec.Code != http.StatusOK || stub.body != "raw-image" {
+		t.Fatalf("got %d, stored %q", rec.Code, stub.body)
+	}
+	if !strings.Contains(rec.Body.String(), `"banner_url":"/api/v1/profiles/jason/banner?v=42"`) {
+		t.Fatalf("body %s", rec.Body.String())
+	}
+}
+
+func TestPutBannerInvalidImageIsBadRequest(t *testing.T) {
+	rec := serve(t, &useCasesStub{err: ErrInvalidBanner}, uuid.New(), http.MethodPut, "/api/v1/me/profile/banner", "x")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("got %d", rec.Code)
 	}
 }

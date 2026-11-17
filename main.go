@@ -243,6 +243,7 @@ func run() error {
 	apiRoot := http.NewServeMux()
 	apiRoot.Handle("GET /api/v1/posts", authenticator.Optional(forumReads))
 	apiRoot.Handle("GET /api/v1/posts/{id}", authenticator.Optional(forumReads))
+	apiRoot.Handle("POST /api/v1/posts/{id}/view", authenticator.Optional(forumReads))
 	apiRoot.Handle("GET /api/v1/posts/{id}/replies", authenticator.Optional(forumReads))
 	apiRoot.Handle("GET /api/v1/profiles/{handle}", authenticator.Optional(forumReads))
 	// A story's discussion (N3b) is public the same way; posting a take goes

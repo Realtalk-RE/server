@@ -426,3 +426,47 @@ func TestProfileAssignsUniqueHandle(t *testing.T) {
 		t.Fatalf("handle after CreateProfile = %q, want %q", renamed.Handle, local+"_x")
 	}
 }
+
+func TestProfileBannerEndToEnd(t *testing.T) {
+	pool, ctx := integrationPool(t)
+	store := NewPostgresForumStore(pool)
+	service := NewForumService(store)
+
+	owner := newMember(t, ctx, pool, service, uniqueHandle("banner"))
+	stranger := newMember(t, ctx, pool, service, uniqueHandle("stranger"))
+	noProfile := newMember(t, ctx, pool, service, "")
+	profile, err := service.Profile(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if profile.BannerVersion != 0 {
+		t.Fatalf("new profile has banner version %d", profile.BannerVersion)
+	}
+
+	if err := service.SetBanner(ctx, noProfile, pngBytes); !errors.Is(err, ErrProfileMissing) {
+		t.Fatalf("banner without a profile: %v, want ErrProfileMissing", err)
+	}
+	if err := service.SetBanner(ctx, owner, pngBytes); err != nil {
+		t.Fatal(err)
+	}
+	banner, err := service.Banner(ctx, profile.Handle)
+	if err != nil || banner.ContentType != "image/png" {
+		t.Fatalf("banner %+v, %v", banner, err)
+	}
+	if updated, _ := service.Profile(ctx, owner); updated.BannerVersion == 0 {
+		t.Fatal("profile does not report the banner")
+	}
+
+	if err := service.RemoveBanner(ctx, stranger); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Banner(ctx, profile.Handle); err != nil {
+		t.Fatalf("a stranger removed someone else's banner: %v", err)
+	}
+	if err := service.RemoveBanner(ctx, owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Banner(ctx, profile.Handle); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("after removal: %v, want ErrNotFound", err)
+	}
+}

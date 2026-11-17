@@ -77,7 +77,17 @@ type Profile struct {
 	DisplayName string
 	Bio         string
 	Location    string
+
+	BannerVersion int64
 }
+
+type Banner struct {
+	ContentType string
+	Image       []byte
+	UpdatedAt   time.Time
+}
+
+const MaxBannerBytes = 1 << 20
 
 type ProfileInput struct {
 	Handle      string
@@ -229,6 +239,7 @@ type Post struct {
 	Replies    int
 	Reposts    int
 	Shares     int
+	Views      int
 	MyReaction ReactionKind // empty when the viewer hasn't reacted
 	Reposted   bool
 	Poll       *Poll
@@ -260,6 +271,8 @@ type PublicProfile struct {
 	Location    string
 	JoinedAt    time.Time
 	Posts       int
+
+	BannerVersion int64
 }
 
 // ForumStore persists forum content. Every write takes the acting account
@@ -267,6 +280,9 @@ type PublicProfile struct {
 type ForumStore interface {
 	GetProfile(ctx context.Context, accountID uuid.UUID) (Profile, error)
 	GetPublicProfile(ctx context.Context, handle string) (PublicProfile, error)
+	SetBanner(ctx context.Context, actor uuid.UUID, banner Banner) error
+	DeleteBanner(ctx context.Context, actor uuid.UUID) error
+	GetBanner(ctx context.Context, handle string) (Banner, error)
 	UpsertProfile(ctx context.Context, profile Profile) error
 	// CreateProfile inserts profile if the account has none yet and leaves an
 	// existing one untouched. A handle another account holds returns
@@ -284,6 +300,7 @@ type ForumStore interface {
 	AddRepost(ctx context.Context, actor uuid.UUID, repostID uuid.UUID, postID uuid.UUID) error
 	DeleteRepost(ctx context.Context, actor uuid.UUID, postID uuid.UUID) error
 	AddShare(ctx context.Context, actor uuid.UUID, shareID uuid.UUID, postID uuid.UUID) error
+	AddView(ctx context.Context, viewer uuid.UUID, postID uuid.UUID, viewerKey string) error
 	SetVote(ctx context.Context, actor uuid.UUID, voteID uuid.UUID, pollID uuid.UUID, optionID uuid.UUID, at time.Time) error
 	DeleteVote(ctx context.Context, actor uuid.UUID, pollID uuid.UUID, at time.Time) error
 }

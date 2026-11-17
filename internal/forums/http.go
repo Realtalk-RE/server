@@ -2,12 +2,16 @@ package forums
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
@@ -19,11 +23,20 @@ import (
 // (ten thread posts, a poll and an attachment) is well under this.
 const maxRequestBytes = 64 << 10
 
+const (
+	viewerCookieName   = "rt_viewer"
+	viewerTokenBytes   = 32
+	viewerCookieMaxAge = 30 * 24 * 60 * 60
+)
+
 // ForumUseCases is the application capability the forum HTTP routes need.
 type ForumUseCases interface {
 	Profile(ctx context.Context, actor uuid.UUID) (Profile, error)
 	PublicProfile(ctx context.Context, viewer uuid.UUID, handle string, limit int) (PublicProfile, []Post, error)
 	SaveProfile(ctx context.Context, actor uuid.UUID, input ProfileInput) (Profile, error)
+	SetBanner(ctx context.Context, actor uuid.UUID, image []byte) error
+	RemoveBanner(ctx context.Context, actor uuid.UUID) error
+	Banner(ctx context.Context, handle string) (Banner, error)
 	Feed(ctx context.Context, viewer uuid.UUID, category string, limit int) ([]Post, error)
 	Post(ctx context.Context, viewer, postID uuid.UUID) (Post, error)
 	Replies(ctx context.Context, viewer, parentID uuid.UUID, limit int) ([]Post, error)
@@ -38,6 +51,7 @@ type ForumUseCases interface {
 	Repost(ctx context.Context, actor, postID uuid.UUID) error
 	Unrepost(ctx context.Context, actor, postID uuid.UUID) error
 	Share(ctx context.Context, actor, postID uuid.UUID) error
+	RecordView(ctx context.Context, viewer, postID uuid.UUID, token string) error
 	Vote(ctx context.Context, actor, pollID, optionID uuid.UUID) error
 	Unvote(ctx context.Context, actor, pollID uuid.UUID) error
 }
@@ -59,8 +73,10 @@ func NewHTTPHandler(forum ForumUseCases) *HTTPHandler {
 func (handler *HTTPHandler) PublicRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/posts", handler.Feed)
 	mux.HandleFunc("GET /api/v1/posts/{id}", handler.GetPost)
+	mux.HandleFunc("POST /api/v1/posts/{id}/view", handler.View)
 	mux.HandleFunc("GET /api/v1/posts/{id}/replies", handler.Replies)
 	mux.HandleFunc("GET /api/v1/profiles/{handle}", handler.GetPublicProfile)
+	mux.HandleFunc("GET /api/v1/profiles/{handle}/banner", handler.GetBanner)
 	mux.HandleFunc("GET /api/v1/articles/{slug}/replies", handler.ArticleReplies)
 }
 
@@ -68,6 +84,8 @@ func (handler *HTTPHandler) PublicRoutes(mux *http.ServeMux) {
 func (handler *HTTPHandler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/me/profile", handler.GetProfile)
 	mux.HandleFunc("PUT /api/v1/me/profile", handler.PutProfile)
+	mux.HandleFunc("PUT /api/v1/me/profile/banner", handler.PutBanner)
+	mux.HandleFunc("DELETE /api/v1/me/profile/banner", handler.DeleteBanner)
 	mux.HandleFunc("POST /api/v1/posts", handler.CreatePost)
 	mux.HandleFunc("PATCH /api/v1/posts/{id}", handler.EditPost)
 	mux.HandleFunc("DELETE /api/v1/posts/{id}", handler.DeletePost)
@@ -90,6 +108,14 @@ type profileView struct {
 	DisplayName string `json:"display_name"`
 	Bio         string `json:"bio"`
 	Location    string `json:"location"`
+	BannerURL   string `json:"banner_url"`
+}
+
+func bannerURL(handle string, version int64) string {
+	if version == 0 {
+		return ""
+	}
+	return fmt.Sprintf("/api/v1/profiles/%s/banner?v=%d", handle, version)
 }
 
 func toProfileView(profile Profile) profileView {
@@ -99,6 +125,7 @@ func toProfileView(profile Profile) profileView {
 		DisplayName: profile.DisplayName,
 		Bio:         profile.Bio,
 		Location:    profile.Location,
+		BannerURL:   bannerURL(profile.Handle, profile.BannerVersion),
 	}
 }
 
@@ -110,6 +137,7 @@ type publicProfileView struct {
 	Location    string    `json:"location"`
 	JoinedAt    time.Time `json:"joined_at"`
 	Posts       int       `json:"posts"`
+	BannerURL   string    `json:"banner_url"`
 }
 
 type reactionsView struct {
@@ -149,6 +177,7 @@ type postView struct {
 	Replies    int           `json:"replies"`
 	Reposts    int           `json:"reposts"`
 	Shares     int           `json:"shares"`
+	Views      int           `json:"views"`
 	MyReaction ReactionKind  `json:"my_reaction"`
 	Reposted   bool          `json:"reposted"`
 	Mine       bool          `json:"mine"`
@@ -171,6 +200,7 @@ func toPostView(post Post, viewer uuid.UUID, now time.Time) postView {
 		Replies:    post.Replies,
 		Reposts:    post.Reposts,
 		Shares:     post.Shares,
+		Views:      post.Views,
 		MyReaction: post.MyReaction,
 		Reposted:   post.Reposted,
 		Mine:       viewer != uuid.Nil && viewer == post.AuthorID,
@@ -338,6 +368,7 @@ func (handler *HTTPHandler) GetPublicProfile(w http.ResponseWriter, r *http.Requ
 			Location:    profile.Location,
 			JoinedAt:    profile.JoinedAt,
 			Posts:       profile.Posts,
+			BannerURL:   bannerURL(profile.Handle, profile.BannerVersion),
 		},
 		"posts": handler.toPostViews(posts, viewer),
 	})
@@ -377,6 +408,52 @@ func (handler *HTTPHandler) PutProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"profile": toProfileView(profile)})
+}
+
+func (handler *HTTPHandler) PutBanner(w http.ResponseWriter, r *http.Request) {
+	actor, ok := requireActor(w, r)
+	if !ok {
+		return
+	}
+	image, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxBannerBytes+1))
+	if err != nil {
+		writeForumError(w, "read banner", ErrInvalidBanner)
+		return
+	}
+	if err := handler.forum.SetBanner(r.Context(), actor, image); err != nil {
+		writeForumError(w, "save banner", err)
+		return
+	}
+	profile, err := handler.forum.Profile(r.Context(), actor)
+	if err != nil {
+		writeForumError(w, "get profile", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"profile": toProfileView(profile)})
+}
+
+func (handler *HTTPHandler) DeleteBanner(w http.ResponseWriter, r *http.Request) {
+	actor, ok := requireActor(w, r)
+	if !ok {
+		return
+	}
+	if err := handler.forum.RemoveBanner(r.Context(), actor); err != nil {
+		writeForumError(w, "remove banner", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (handler *HTTPHandler) GetBanner(w http.ResponseWriter, r *http.Request) {
+	banner, err := handler.forum.Banner(r.Context(), r.PathValue("handle"))
+	if err != nil {
+		writeForumError(w, "get banner", err)
+		return
+	}
+	w.Header().Set("Content-Type", banner.ContentType)
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(banner.Image)
 }
 
 // CreatePost handles POST /api/v1/posts.
@@ -529,6 +606,47 @@ func (handler *HTTPHandler) Share(w http.ResponseWriter, r *http.Request) {
 	handler.respondPost(w, r, actor, postID, handler.forum.Share(r.Context(), actor, postID))
 }
 
+// View handles POST /api/v1/posts/{id}/view. A browser counts once per post:
+// its viewer cookie is minted on the first view and read on every later one.
+func (handler *HTTPHandler) View(w http.ResponseWriter, r *http.Request) {
+	postID, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	token, err := handler.viewerToken(w, r)
+	if err != nil {
+		writeForumError(w, "mint viewer token", err)
+		return
+	}
+	viewer, _ := accounts.UserID(r.Context())
+	handler.respondPost(w, r, viewer, postID, handler.forum.RecordView(r.Context(), viewer, postID, token))
+}
+
+func (handler *HTTPHandler) viewerToken(w http.ResponseWriter, r *http.Request) (string, error) {
+	if cookie, err := r.Cookie(viewerCookieName); err == nil && validViewerToken(cookie.Value) {
+		return cookie.Value, nil
+	}
+	raw := make([]byte, viewerTokenBytes)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	token := hex.EncodeToString(raw)
+	http.SetCookie(w, &http.Cookie{
+		Name:     viewerCookieName,
+		Value:    token,
+		Path:     "/",
+		MaxAge:   viewerCookieMaxAge,
+		HttpOnly: true,
+		Secure:   r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
+		SameSite: http.SameSiteLaxMode,
+	})
+	return token, nil
+}
+
+func validViewerToken(token string) bool {
+	return len(token) == viewerTokenBytes*2 && strings.Trim(token, "0123456789abcdef") == ""
+}
+
 // Vote handles PUT /api/v1/polls/{id}/vote.
 func (handler *HTTPHandler) Vote(w http.ResponseWriter, r *http.Request) {
 	actor, pollID, ok := actorAndPathID(w, r)
@@ -637,7 +755,7 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, target any) bool {
 // and answered with a generic 500.
 func writeForumError(w http.ResponseWriter, action string, err error) {
 	switch {
-	case errors.Is(err, ErrInvalidProfile), errors.Is(err, ErrInvalidPost), errors.Is(err, ErrInvalidPoll),
+	case errors.Is(err, ErrInvalidProfile), errors.Is(err, ErrInvalidBanner), errors.Is(err, ErrInvalidPost), errors.Is(err, ErrInvalidPoll),
 		errors.Is(err, ErrInvalidEmbed), errors.Is(err, ErrInvalidQuery):
 		writeError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, ErrForbidden):

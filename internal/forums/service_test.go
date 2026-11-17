@@ -15,6 +15,7 @@ import (
 // storeStub records what the service hands the store. Unused methods
 // return zero values.
 type storeStub struct {
+	viewKey     string
 	created     []PostRecord
 	poll        *PollRecord
 	post        Post
@@ -33,6 +34,8 @@ type storeStub struct {
 	articleRows []Post
 	taken       map[string]bool // handles other accounts hold
 	tried       []string        // handles CreateProfile was asked for
+	banner      Banner
+	bannerGone  bool
 }
 
 func (stub *storeStub) GetProfile(context.Context, uuid.UUID) (Profile, error) {
@@ -56,6 +59,20 @@ func (stub *storeStub) GetPublicProfile(_ context.Context, handle string) (Publi
 		return PublicProfile{}, ErrNotFound
 	}
 	return PublicProfile{Handle: handle, Posts: 3}, nil
+}
+func (stub *storeStub) SetBanner(_ context.Context, _ uuid.UUID, banner Banner) error {
+	stub.banner = banner
+	return nil
+}
+func (stub *storeStub) DeleteBanner(context.Context, uuid.UUID) error {
+	stub.bannerGone = true
+	return nil
+}
+func (stub *storeStub) GetBanner(_ context.Context, handle string) (Banner, error) {
+	if handle != stub.profile.Handle || stub.banner.ContentType == "" {
+		return Banner{}, ErrNotFound
+	}
+	return stub.banner, nil
 }
 func (stub *storeStub) UpsertProfile(_ context.Context, profile Profile) error {
 	stub.profile = profile
@@ -100,10 +117,14 @@ func (stub *storeStub) SetReaction(_ context.Context, _ uuid.UUID, _ uuid.UUID, 
 	stub.reaction = kind
 	return nil
 }
-func (stub *storeStub) DeleteReaction(context.Context, uuid.UUID, uuid.UUID) error        { return nil }
-func (stub *storeStub) AddRepost(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) error  { return nil }
-func (stub *storeStub) DeleteRepost(context.Context, uuid.UUID, uuid.UUID) error          { return nil }
-func (stub *storeStub) AddShare(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) error   { return nil }
+func (stub *storeStub) DeleteReaction(context.Context, uuid.UUID, uuid.UUID) error       { return nil }
+func (stub *storeStub) AddRepost(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) error { return nil }
+func (stub *storeStub) DeleteRepost(context.Context, uuid.UUID, uuid.UUID) error         { return nil }
+func (stub *storeStub) AddShare(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) error  { return nil }
+func (stub *storeStub) AddView(_ context.Context, _ uuid.UUID, _ uuid.UUID, key string) error {
+	stub.viewKey = key
+	return nil
+}
 func (stub *storeStub) DeleteVote(context.Context, uuid.UUID, uuid.UUID, time.Time) error { return nil }
 func (stub *storeStub) SetVote(_ context.Context, _ uuid.UUID, _ uuid.UUID, _ uuid.UUID, optionID uuid.UUID, at time.Time) error {
 	stub.voteOption = optionID
@@ -653,5 +674,67 @@ func TestSaveProfileAcceptsABioAtTheLimitInRunes(t *testing.T) {
 	exact := strings.Repeat("é", MaxBioRunes)
 	if _, err := newTestService(&storeStub{}).SaveProfile(context.Background(), uuid.New(), ProfileInput{Handle: "dana", Bio: &exact}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRecordViewStoresHashedToken(t *testing.T) {
+	store := &storeStub{}
+	service := newTestService(store)
+	if err := service.RecordView(context.Background(), uuid.Nil, uuid.New(), "abc"); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.viewKey) != 64 || store.viewKey == "abc" {
+		t.Fatalf("view key %q is not a sha256 digest", store.viewKey)
+	}
+}
+
+func TestRecordViewRejectsEmptyToken(t *testing.T) {
+	service := newTestService(&storeStub{})
+	if err := service.RecordView(context.Background(), uuid.Nil, uuid.New(), ""); !errors.Is(err, ErrInvalidPost) {
+		t.Fatalf("got %v, want ErrInvalidPost", err)
+	}
+}
+
+var (
+	pngBytes  = []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+	jpegBytes = []byte("\xff\xd8\xff\xe0\x00\x10JFIF")
+)
+
+func TestSetBannerStoresDetectedContentType(t *testing.T) {
+	for name, image := range map[string][]byte{"image/png": pngBytes, "image/jpeg": jpegBytes} {
+		store := &storeStub{}
+		if err := newTestService(store).SetBanner(context.Background(), uuid.New(), image); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if store.banner.ContentType != name {
+			t.Fatalf("stored content type %q, want %q", store.banner.ContentType, name)
+		}
+	}
+}
+
+func TestSetBannerRejectsNonImages(t *testing.T) {
+	store := &storeStub{}
+	err := newTestService(store).SetBanner(context.Background(), uuid.New(), []byte("<script>alert(1)</script>"))
+	if !errors.Is(err, ErrInvalidBanner) || store.banner.ContentType != "" {
+		t.Fatalf("got %v, stored %q", err, store.banner.ContentType)
+	}
+}
+
+func TestSetBannerRejectsOversizedImages(t *testing.T) {
+	store := &storeStub{}
+	oversized := append(append([]byte{}, pngBytes...), make([]byte, MaxBannerBytes)...)
+	if err := newTestService(store).SetBanner(context.Background(), uuid.New(), oversized); !errors.Is(err, ErrInvalidBanner) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestBannerLookupNormalisesHandle(t *testing.T) {
+	store := &storeStub{profile: Profile{Handle: "jason"}, banner: Banner{ContentType: "image/png", Image: pngBytes}}
+	banner, err := newTestService(store).Banner(context.Background(), " @Jason ")
+	if err != nil || banner.ContentType != "image/png" {
+		t.Fatalf("got %+v, %v", banner, err)
+	}
+	if _, err := newTestService(store).Banner(context.Background(), "../etc"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("got %v", err)
 	}
 }
