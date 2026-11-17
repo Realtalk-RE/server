@@ -18,6 +18,7 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/dealpolls"
 	"github.com/BetterGuests/BetterGuests-Server/internal/editormcp"
 	"github.com/BetterGuests/BetterGuests-Server/internal/forums"
+	"github.com/BetterGuests/BetterGuests-Server/internal/geo"
 	"github.com/BetterGuests/BetterGuests-Server/internal/landlord"
 	"github.com/BetterGuests/BetterGuests-Server/internal/listings"
 	"github.com/BetterGuests/BetterGuests-Server/internal/live"
@@ -139,6 +140,8 @@ func run() error {
 		metering.NewPostgresStore(pool),
 		payments.SubscriptionMembership{Reader: payments.NewPostgresSubscriptionStore(pool)},
 	))
+
+	geoHandler := geo.NewHTTPHandler(geo.NewGeoService(geo.NewBigDataCloudPlaceSource()))
 
 	liveHandler := live.NewHTTPHandler(live.NewLiveService(
 		live.NewYouTubeVideoSource(live.ConfigFromEnv()),
@@ -275,6 +278,7 @@ func run() error {
 	// The channel's finished videos (home page rail), from the same YouTube
 	// check as the live banner.
 	apiRoot.HandleFunc("GET /api/v1/videos", liveHandler.Videos)
+	apiRoot.HandleFunc("GET /api/v1/geo/reverse", geoHandler.Reverse)
 	apiRoot.HandleFunc("GET /api/v1/listings", listingsHandler.List)
 	apiRoot.HandleFunc("GET /api/v1/listings/{id}", listingsHandler.Get)
 	apiRoot.HandleFunc("GET /api/v1/listings/{id}/photo", listingsHandler.Photo)
