@@ -191,7 +191,7 @@ func run() error {
 	listingsHandler := listings.NewHTTPHandler(listings.NewService(
 		listings.NewRentCastSource(listings.ConfigFromEnv()),
 		listings.NewPostgresMemberStore(pool),
-	))
+	).WithGeocoder(listings.NewCensusGeocoder()))
 	if imageStore != nil {
 		listingsHandler.EnablePhotos(imageStore)
 	}

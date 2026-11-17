@@ -37,6 +37,7 @@ const (
 // Service merges member listings with third-party ones.
 type Service struct {
 	sale    SaleSource // nil when RENTCAST_API_KEY is unset
+	geocode Geocoder
 	members MemberStore
 	now     func() time.Time
 	newID   func() uuid.UUID
@@ -195,6 +196,11 @@ func (service *Service) PhotoKey(ctx context.Context, id string) (string, error)
 	return listing.ImageKey, nil
 }
 
+func (service *Service) WithGeocoder(geocoder Geocoder) *Service {
+	service.geocode = geocoder
+	return service
+}
+
 func (service *Service) Lookup(ctx context.Context, query string) (PropertyDraft, error) {
 	query = strings.TrimSpace(query)
 	if query == "" || len(query) > lookupQueryMaxBytes {
@@ -204,13 +210,7 @@ func (service *Service) Lookup(ctx context.Context, query string) (PropertyDraft
 	if err != nil {
 		return PropertyDraft{}, err
 	}
-	if service.sale == nil {
-		return PropertyDraft{}, ErrLookupUnavailable
-	}
-	found, err := service.lookupAddress(ctx, address)
-	if errors.Is(err, ErrNotFound) {
-		return PropertyDraft{}, invalid("we couldn't find that address, check it and try again")
-	}
+	found, err := service.locate(ctx, address)
 	if err != nil {
 		return PropertyDraft{}, err
 	}
@@ -239,6 +239,38 @@ func (service *Service) Lookup(ctx context.Context, query string) (PropertyDraft
 		RentEstimate: found.RentEstimate,
 		ListingURL:   listingURL,
 		ListingSite:  SiteName(listingURL),
+	}, nil
+}
+
+func (service *Service) locate(ctx context.Context, address string) (Listing, error) {
+	var saleErr error = ErrLookupUnavailable
+	if service.sale != nil {
+		found, err := service.lookupAddress(ctx, address)
+		if err == nil {
+			return found, nil
+		}
+		saleErr = err
+		if !errors.Is(err, ErrNotFound) {
+			slog.Error("Address lookup fell back to geocoder", "error", err)
+		}
+	}
+	if service.geocode == nil {
+		if errors.Is(saleErr, ErrNotFound) {
+			return Listing{}, invalid("we couldn't find that address, check it and try again")
+		}
+		return Listing{}, saleErr
+	}
+	place, err := service.geocode.Geocode(ctx, address)
+	if errors.Is(err, ErrNotFound) {
+		return Listing{}, invalid("we couldn't find that address, check it and try again")
+	}
+	if err != nil {
+		slog.Error("Geocoder failed", "error", err)
+		return Listing{}, ErrLookupUnavailable
+	}
+	return Listing{
+		Title: place.Title, Address: place.Address, City: place.City, State: place.State,
+		ZipCode: place.ZipCode, Latitude: place.Latitude, Longitude: place.Longitude,
 	}, nil
 }
 
@@ -545,8 +577,10 @@ func validate(input NewListing) (NewListing, error) {
 	case input.RentEstimate < 0 || input.RentEstimate > 1_000_000:
 		return NewListing{}, invalid("rent estimate must be 0-1,000,000")
 	}
-	if err := checkListingURL(input.ListingURL); err != nil {
-		return NewListing{}, err
+	if input.ListingURL != "" {
+		if err := checkListingURL(input.ListingURL); err != nil {
+			return NewListing{}, err
+		}
 	}
 	return input, nil
 }

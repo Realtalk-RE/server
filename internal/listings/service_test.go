@@ -51,6 +51,9 @@ func (sale *fakeSale) RentEstimate(ctx context.Context, listing Listing) (int, e
 func (sale *fakeSale) LookupAddress(ctx context.Context, address string) (Listing, error) {
 	sale.lookupCalls++
 	sale.lastLookup = address
+	if sale.err != nil {
+		return Listing{}, sale.err
+	}
 	listing, ok := sale.byAddress[address]
 	if !ok {
 		return Listing{}, ErrNotFound
@@ -279,7 +282,6 @@ func TestCreateRejectsBadInput(t *testing.T) {
 		"http link":           func(l *NewListing) { l.ListingURL = "http://zillow.com/x" },
 		"javascript link":     func(l *NewListing) { l.ListingURL = "javascript:alert(1)" },
 		"credentials in link": func(l *NewListing) { l.ListingURL = "https://user:pw@zillow.com/x" },
-		"no link":             func(l *NewListing) { l.ListingURL = "" },
 		"state too long":      func(l *NewListing) { l.State = "Arizona" },
 	}
 	for name, mutate := range cases {
@@ -474,5 +476,85 @@ func TestPhotoKeyOnlyForListingsWithAPhoto(t *testing.T) {
 		if _, err := service.PhotoKey(context.Background(), id); !errors.Is(err, ErrNotFound) {
 			t.Errorf("PhotoKey(%q) err = %v, want ErrNotFound", id, err)
 		}
+	}
+}
+
+type fakeGeocoder struct {
+	place Place
+	err   error
+	calls int
+}
+
+func (geocoder *fakeGeocoder) Geocode(ctx context.Context, address string) (Place, error) {
+	geocoder.calls++
+	return geocoder.place, geocoder.err
+}
+
+func mesaPlace() Place {
+	return Place{
+		Address: "1234 E MAIN ST, MESA, AZ, 85201", Title: "1234 E MAIN ST", City: "Mesa", State: "AZ",
+		ZipCode: "85201", Latitude: 33.415, Longitude: -111.79,
+	}
+}
+
+func TestCreateAcceptsAListingWithNoLink(t *testing.T) {
+	store := &fakeStore{}
+	input := validListing()
+	input.ListingURL = ""
+	if _, err := NewService(nil, store).Create(context.Background(), uuid.New(), input); err != nil {
+		t.Fatal(err)
+	}
+	if store.created[0].ListingURL != "" {
+		t.Fatalf("listing url = %q", store.created[0].ListingURL)
+	}
+}
+
+func TestLookupFallsBackToGeocoderWhenRentCastFails(t *testing.T) {
+	sale := &fakeSale{err: errors.New("unexpected status 403")}
+	service := NewService(sale, &fakeStore{}).WithGeocoder(&fakeGeocoder{place: mesaPlace()})
+	draft, err := service.Lookup(context.Background(), "1234 E Main St, Mesa, AZ 85201")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if draft.Market != "PHX" || draft.Price != 0 || draft.ListingURL != "" || draft.City != "Mesa" {
+		t.Fatalf("draft = %+v", draft)
+	}
+}
+
+func TestLookupFallsBackToGeocoderForHomesNotOnTheMarketYet(t *testing.T) {
+	service := NewService(&fakeSale{}, &fakeStore{}).WithGeocoder(&fakeGeocoder{place: mesaPlace()})
+	draft, err := service.Lookup(context.Background(), "1234 E Main St, Mesa, AZ 85201")
+	if err != nil || draft.Latitude != 33.415 || draft.ListingSite != "" {
+		t.Fatalf("draft = %+v, err = %v", draft, err)
+	}
+}
+
+func TestLookupWorksWithoutRentCastKeyWhenGeocoderIsSet(t *testing.T) {
+	service := NewService(nil, &fakeStore{}).WithGeocoder(&fakeGeocoder{place: mesaPlace()})
+	if _, err := service.Lookup(context.Background(), "1234 E Main St, Mesa, AZ 85201"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLookupKeepsTheListingLinkWhenOnlyTheGeocoderAnswered(t *testing.T) {
+	link := "https://www.redfin.com/AZ/Mesa/1234-E-Main-St-85201/home/987"
+	service := NewService(&fakeSale{err: errors.New("403")}, &fakeStore{}).WithGeocoder(&fakeGeocoder{place: mesaPlace()})
+	draft, err := service.Lookup(context.Background(), link)
+	if err != nil || draft.ListingURL != link || draft.ListingSite != "Redfin" {
+		t.Fatalf("draft = %+v, err = %v", draft, err)
+	}
+}
+
+func TestLookupReportsUnknownAddressWhenGeocoderFindsNothing(t *testing.T) {
+	service := NewService(&fakeSale{}, &fakeStore{}).WithGeocoder(&fakeGeocoder{err: ErrNotFound})
+	if _, err := service.Lookup(context.Background(), "nowhere"); !errors.Is(err, ErrInvalidListing) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestLookupReportsUnavailableWhenBothSourcesFail(t *testing.T) {
+	service := NewService(&fakeSale{err: errors.New("403")}, &fakeStore{}).WithGeocoder(&fakeGeocoder{err: errors.New("down")})
+	if _, err := service.Lookup(context.Background(), "1234 E Main St, Mesa, AZ 85201"); !errors.Is(err, ErrLookupUnavailable) {
+		t.Fatalf("err = %v", err)
 	}
 }
