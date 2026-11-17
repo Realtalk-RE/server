@@ -138,7 +138,10 @@ func run() error {
 
 	meterHandler := metering.NewHTTPHandler(metering.NewService(
 		metering.NewPostgresStore(pool),
-		payments.SubscriptionMembership{Reader: payments.NewPostgresSubscriptionStore(pool)},
+		metering.EditorsOrMembers(
+			editors,
+			payments.SubscriptionMembership{Reader: payments.NewPostgresSubscriptionStore(pool)},
+		),
 	))
 
 	geoHandler := geo.NewHTTPHandler(geo.NewGeoService(geo.NewBigDataCloudPlaceSource()))
