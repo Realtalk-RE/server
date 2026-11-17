@@ -37,6 +37,7 @@ type posterView struct {
 	Name      string `json:"name"`
 	Handle    string `json:"handle,omitempty"`
 	AvatarURL string `json:"avatar_url"`
+	Verified  bool   `json:"verified"`
 	Meta      string `json:"meta"`
 }
 
@@ -279,6 +280,7 @@ func toListingView(listing Listing, now time.Time) listingView {
 			Name:      listing.PostedBy.Name,
 			Handle:    listing.PostedBy.Handle,
 			AvatarURL: listing.PostedBy.AvatarURL,
+			Verified:  listing.PostedBy.Verified,
 			Meta:      listing.PostedBy.Meta,
 		},
 	}

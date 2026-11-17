@@ -26,7 +26,7 @@ const listingColumns = `
 	       l.latitude, l.longitude, l.price, l.original_price, l.bedrooms,
 	       l.bathrooms::float8, l.square_feet, l.property_type, l.units,
 	       l.rent_estimate, l.listing_url, l.image_url, l.created_at,
-	       pr.handle, pr.avatar_url, pr.created_at
+	       pr.handle, pr.avatar_url, pr.verified, pr.created_at
 	FROM app.listings l
 	JOIN app.profiles pr ON pr.id = l.author_id`
 
@@ -185,7 +185,7 @@ func scanListing(row pgx.Row) (Listing, error) {
 		&listing.Latitude, &listing.Longitude, &listing.Price, &listing.OriginalPrice, &bedrooms,
 		&listing.Bathrooms, &listing.SquareFeet, &listing.PropertyType, &units,
 		&listing.RentEstimate, &listing.ListingURL, &listing.ImageURL, &listing.ListedAt,
-		&listing.PostedBy.Handle, &listing.PostedBy.AvatarURL, &memberSince,
+		&listing.PostedBy.Handle, &listing.PostedBy.AvatarURL, &listing.PostedBy.Verified, &memberSince,
 	)
 	if err != nil {
 		return Listing{}, err

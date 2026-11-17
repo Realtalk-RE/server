@@ -55,6 +55,7 @@ type Poster struct {
 	Name      string
 	Handle    string // members only
 	AvatarURL string
+	Verified  bool
 	Meta      string
 }
 
