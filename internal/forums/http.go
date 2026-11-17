@@ -23,7 +23,7 @@ const maxRequestBytes = 64 << 10
 type ForumUseCases interface {
 	Profile(ctx context.Context, actor uuid.UUID) (Profile, error)
 	PublicProfile(ctx context.Context, viewer uuid.UUID, handle string, limit int) (PublicProfile, []Post, error)
-	SaveProfile(ctx context.Context, actor uuid.UUID, handle, avatarURL string) (Profile, error)
+	SaveProfile(ctx context.Context, actor uuid.UUID, input ProfileInput) (Profile, error)
 	Feed(ctx context.Context, viewer uuid.UUID, category string, limit int) ([]Post, error)
 	Post(ctx context.Context, viewer, postID uuid.UUID) (Post, error)
 	Replies(ctx context.Context, viewer, parentID uuid.UUID, limit int) ([]Post, error)
@@ -85,15 +85,31 @@ func (handler *HTTPHandler) Routes(mux *http.ServeMux) {
 // V I E W S --------------------------------------- //
 
 type profileView struct {
-	Handle    string `json:"handle"`
-	AvatarURL string `json:"avatar_url"`
+	Handle      string `json:"handle"`
+	AvatarURL   string `json:"avatar_url"`
+	DisplayName string `json:"display_name"`
+	Bio         string `json:"bio"`
+	Location    string `json:"location"`
+}
+
+func toProfileView(profile Profile) profileView {
+	return profileView{
+		Handle:      profile.Handle,
+		AvatarURL:   profile.AvatarURL,
+		DisplayName: profile.DisplayName,
+		Bio:         profile.Bio,
+		Location:    profile.Location,
+	}
 }
 
 type publicProfileView struct {
-	Handle    string    `json:"handle"`
-	AvatarURL string    `json:"avatar_url"`
-	JoinedAt  time.Time `json:"joined_at"`
-	Posts     int       `json:"posts"`
+	Handle      string    `json:"handle"`
+	AvatarURL   string    `json:"avatar_url"`
+	DisplayName string    `json:"display_name"`
+	Bio         string    `json:"bio"`
+	Location    string    `json:"location"`
+	JoinedAt    time.Time `json:"joined_at"`
+	Posts       int       `json:"posts"`
 }
 
 type reactionsView struct {
@@ -194,8 +210,11 @@ func (handler *HTTPHandler) toPostViews(posts []Post, viewer uuid.UUID) []postVi
 // R E Q U E S T S --------------------------------- //
 
 type profileRequest struct {
-	Handle    string `json:"handle"`
-	AvatarURL string `json:"avatar_url"`
+	Handle      string  `json:"handle"`
+	AvatarURL   string  `json:"avatar_url"`
+	DisplayName *string `json:"display_name"`
+	Bio         *string `json:"bio"`
+	Location    *string `json:"location"`
 }
 
 type pollRequest struct {
@@ -302,8 +321,6 @@ func (handler *HTTPHandler) ArticleReplies(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, map[string]any{"replies": handler.toPostViews(posts, viewer), "has_more": hasMore})
 }
 
-// GetPublicProfile handles GET /api/v1/profiles/{handle}?limit=: anyone's
-// public profile and their newest top-level posts.
 func (handler *HTTPHandler) GetPublicProfile(w http.ResponseWriter, r *http.Request) {
 	viewer, _ := accounts.UserID(r.Context())
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
@@ -313,12 +330,19 @@ func (handler *HTTPHandler) GetPublicProfile(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"profile": publicProfileView{Handle: profile.Handle, AvatarURL: profile.AvatarURL, JoinedAt: profile.JoinedAt, Posts: profile.Posts},
-		"posts":   handler.toPostViews(posts, viewer),
+		"profile": publicProfileView{
+			Handle:      profile.Handle,
+			AvatarURL:   profile.AvatarURL,
+			DisplayName: profile.DisplayName,
+			Bio:         profile.Bio,
+			Location:    profile.Location,
+			JoinedAt:    profile.JoinedAt,
+			Posts:       profile.Posts,
+		},
+		"posts": handler.toPostViews(posts, viewer),
 	})
 }
 
-// GetProfile handles GET /api/v1/me/profile.
 func (handler *HTTPHandler) GetProfile(w http.ResponseWriter, r *http.Request) {
 	actor, ok := requireActor(w, r)
 	if !ok {
@@ -329,10 +353,9 @@ func (handler *HTTPHandler) GetProfile(w http.ResponseWriter, r *http.Request) {
 		writeForumError(w, "get profile", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"profile": profileView{Handle: profile.Handle, AvatarURL: profile.AvatarURL}})
+	writeJSON(w, http.StatusOK, map[string]any{"profile": toProfileView(profile)})
 }
 
-// PutProfile handles PUT /api/v1/me/profile.
 func (handler *HTTPHandler) PutProfile(w http.ResponseWriter, r *http.Request) {
 	actor, ok := requireActor(w, r)
 	if !ok {
@@ -342,12 +365,18 @@ func (handler *HTTPHandler) PutProfile(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	profile, err := handler.forum.SaveProfile(r.Context(), actor, request.Handle, request.AvatarURL)
+	profile, err := handler.forum.SaveProfile(r.Context(), actor, ProfileInput{
+		Handle:      request.Handle,
+		AvatarURL:   request.AvatarURL,
+		DisplayName: request.DisplayName,
+		Bio:         request.Bio,
+		Location:    request.Location,
+	})
 	if err != nil {
 		writeForumError(w, "save profile", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"profile": profileView{Handle: profile.Handle, AvatarURL: profile.AvatarURL}})
+	writeJSON(w, http.StatusOK, map[string]any{"profile": toProfileView(profile)})
 }
 
 // CreatePost handles POST /api/v1/posts.

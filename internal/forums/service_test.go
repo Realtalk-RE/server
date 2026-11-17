@@ -346,7 +346,7 @@ func TestSaveProfileNormalisesHandle(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.handle, func(t *testing.T) {
-			profile, err := newTestService(&storeStub{}).SaveProfile(context.Background(), uuid.New(), test.handle, test.avatar)
+			profile, err := newTestService(&storeStub{}).SaveProfile(context.Background(), uuid.New(), ProfileInput{Handle: test.handle, AvatarURL: test.avatar})
 			if test.wantErr {
 				if !errors.Is(err, ErrInvalidProfile) {
 					t.Fatalf("error = %v, want ErrInvalidProfile", err)
@@ -611,5 +611,47 @@ func TestProfileKeepsExistingProfile(t *testing.T) {
 	profile, err := newTestService(store).Profile(context.Background(), uuid.New())
 	if err != nil || profile.Handle != "dana_doors" || len(store.tried) != 0 {
 		t.Fatalf("profile = %+v, err = %v, tried = %v", profile, err, store.tried)
+	}
+}
+
+func TestSaveProfileKeepsDetailsTheRequestLeavesOut(t *testing.T) {
+	store := &storeStub{profile: Profile{Handle: "dana", DisplayName: "Dana Morales", Bio: "Six doors.", Location: "Mesa, AZ"}}
+	newBio := "  Seven   doors now. "
+	profile, err := newTestService(store).SaveProfile(context.Background(), uuid.New(), ProfileInput{Handle: "dana", Bio: &newBio})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if profile.Bio != "Seven doors now." {
+		t.Fatalf("bio = %q", profile.Bio)
+	}
+	if profile.DisplayName != "Dana Morales" || profile.Location != "Mesa, AZ" {
+		t.Fatalf("name, location = %q, %q; want them kept", profile.DisplayName, profile.Location)
+	}
+}
+
+func TestSaveProfileClearsADetailSentEmpty(t *testing.T) {
+	store := &storeStub{profile: Profile{Handle: "dana", Location: "Mesa, AZ"}}
+	empty := ""
+	profile, err := newTestService(store).SaveProfile(context.Background(), uuid.New(), ProfileInput{Handle: "dana", Location: &empty})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if profile.Location != "" {
+		t.Fatalf("location = %q, want cleared", profile.Location)
+	}
+}
+
+func TestSaveProfileRejectsABioOverTheLimit(t *testing.T) {
+	long := strings.Repeat("é", MaxBioRunes+1)
+	_, err := newTestService(&storeStub{}).SaveProfile(context.Background(), uuid.New(), ProfileInput{Handle: "dana", Bio: &long})
+	if !errors.Is(err, ErrInvalidProfile) {
+		t.Fatalf("error = %v, want ErrInvalidProfile", err)
+	}
+}
+
+func TestSaveProfileAcceptsABioAtTheLimitInRunes(t *testing.T) {
+	exact := strings.Repeat("é", MaxBioRunes)
+	if _, err := newTestService(&storeStub{}).SaveProfile(context.Background(), uuid.New(), ProfileInput{Handle: "dana", Bio: &exact}); err != nil {
+		t.Fatal(err)
 	}
 }

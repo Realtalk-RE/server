@@ -193,10 +193,22 @@ func randomDigits(n int) string {
 	return b.String()
 }
 
-// SaveProfile creates or updates the acting account's handle and avatar.
-func (service *ForumService) SaveProfile(ctx context.Context, actor uuid.UUID, handle, avatarURL string) (Profile, error) {
-	profile, err := validateProfileInput(actor, handle, avatarURL)
+func (service *ForumService) SaveProfile(ctx context.Context, actor uuid.UUID, input ProfileInput) (Profile, error) {
+	profile, err := validateProfileInput(actor, input.Handle, input.AvatarURL)
 	if err != nil {
+		return Profile{}, err
+	}
+	current, err := service.store.GetProfile(ctx, actor)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return Profile{}, err
+	}
+	if profile.DisplayName, err = keptOrCleaned(input.DisplayName, current.DisplayName, MaxDisplayNameRunes, "name"); err != nil {
+		return Profile{}, err
+	}
+	if profile.Bio, err = keptOrCleaned(input.Bio, current.Bio, MaxBioRunes, "bio"); err != nil {
+		return Profile{}, err
+	}
+	if profile.Location, err = keptOrCleaned(input.Location, current.Location, MaxLocationRunes, "location"); err != nil {
 		return Profile{}, err
 	}
 	if err := service.store.UpsertProfile(ctx, profile); err != nil {
@@ -391,6 +403,17 @@ func (service *ForumService) Vote(ctx context.Context, actor, pollID, optionID u
 // Unvote removes the actor's vote while the poll is open.
 func (service *ForumService) Unvote(ctx context.Context, actor, pollID uuid.UUID) error {
 	return service.store.DeleteVote(ctx, actor, pollID, service.now())
+}
+
+func keptOrCleaned(next *string, current string, maxRunes int, field string) (string, error) {
+	if next == nil {
+		return current, nil
+	}
+	clean := strings.Join(strings.Fields(*next), " ")
+	if utf8.RuneCountInString(clean) > maxRunes {
+		return "", fmt.Errorf("%w: %s must be %d characters or fewer", ErrInvalidProfile, field, maxRunes)
+	}
+	return clean, nil
 }
 
 func validateProfileInput(actor uuid.UUID, handle, avatarURL string) (Profile, error) {

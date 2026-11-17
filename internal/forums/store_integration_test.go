@@ -40,7 +40,7 @@ func newMember(t *testing.T, ctx context.Context, pool *pgxpool.Pool, service *F
 		t.Fatal(err)
 	}
 	if handle != "" {
-		if _, err := service.SaveProfile(ctx, id, handle, ""); err != nil {
+		if _, err := service.SaveProfile(ctx, id, ProfileInput{Handle: handle}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -65,7 +65,7 @@ func TestForumStoreEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.SaveProfile(ctx, other, authorProfile.Handle, ""); !errors.Is(err, ErrHandleTaken) {
+	if _, err := service.SaveProfile(ctx, other, ProfileInput{Handle: authorProfile.Handle}); !errors.Is(err, ErrHandleTaken) {
 		t.Fatalf("taking another member's handle: %v, want ErrHandleTaken", err)
 	}
 
@@ -416,7 +416,7 @@ func TestProfileAssignsUniqueHandle(t *testing.T) {
 	}
 
 	// The member can rename it, and CreateProfile never overwrites it.
-	if _, err := service.SaveProfile(ctx, first, local+"_x", ""); err != nil {
+	if _, err := service.SaveProfile(ctx, first, ProfileInput{Handle: local + "_x"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := service.store.CreateProfile(ctx, Profile{AccountID: first, Handle: uniqueHandle("nope")}); err != nil {

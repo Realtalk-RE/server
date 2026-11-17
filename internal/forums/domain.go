@@ -71,10 +71,27 @@ type PersonDirectory interface {
 }
 
 type Profile struct {
-	AccountID uuid.UUID
-	Handle    string
-	AvatarURL string
+	AccountID   uuid.UUID
+	Handle      string
+	AvatarURL   string
+	DisplayName string
+	Bio         string
+	Location    string
 }
+
+type ProfileInput struct {
+	Handle      string
+	AvatarURL   string
+	DisplayName *string
+	Bio         *string
+	Location    *string
+}
+
+const (
+	MaxDisplayNameRunes = 50
+	MaxBioRunes         = 160
+	MaxLocationRunes    = 40
+)
 
 // PropertyEmbed is a snapshot of a listing attached to a post, in the shape
 // the design system's PropertyCard renders. It is a snapshot rather than a
@@ -235,13 +252,14 @@ type ArticlePostsQuery struct {
 	Offset    int
 }
 
-// PublicProfile is what anyone can see about a handle: the profile itself,
-// when it joined, and how many top-level posts it has made.
 type PublicProfile struct {
-	Handle    string
-	AvatarURL string
-	JoinedAt  time.Time
-	Posts     int
+	Handle      string
+	AvatarURL   string
+	DisplayName string
+	Bio         string
+	Location    string
+	JoinedAt    time.Time
+	Posts       int
 }
 
 // ForumStore persists forum content. Every write takes the acting account

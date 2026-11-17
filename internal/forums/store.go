@@ -57,15 +57,14 @@ const postColumns = `
 	    FROM app.reposts x WHERE x.post_id = p.id
 	) rp`
 
-// GetProfile returns accountID's profile, or ErrNotFound.
 func (store *PostgresForumStore) GetProfile(ctx context.Context, accountID uuid.UUID) (Profile, error) {
 	profile := Profile{AccountID: accountID}
 	err := db.WithUserTx(ctx, store.DB, accountID.String(), func(tx pgx.Tx) error {
 		return tx.QueryRow(
 			ctx,
-			`SELECT handle, avatar_url FROM app.profiles WHERE id = $1`,
+			`SELECT handle, avatar_url, display_name, bio, location FROM app.profiles WHERE id = $1`,
 			accountID,
-		).Scan(&profile.Handle, &profile.AvatarURL)
+		).Scan(&profile.Handle, &profile.AvatarURL, &profile.DisplayName, &profile.Bio, &profile.Location)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Profile{}, ErrNotFound
@@ -76,19 +75,16 @@ func (store *PostgresForumStore) GetProfile(ctx context.Context, accountID uuid.
 	return profile, nil
 }
 
-// GetPublicProfile returns the profile that holds handle, or ErrNotFound.
-// Profiles are public (profiles_select is USING true), so this runs in a
-// read-only transaction with no user bound.
 func (store *PostgresForumStore) GetPublicProfile(ctx context.Context, handle string) (PublicProfile, error) {
 	var profile PublicProfile
 	err := store.withViewerTx(ctx, uuid.Nil, func(tx pgx.Tx) error {
 		return tx.QueryRow(
 			ctx,
-			`SELECT pr.handle, pr.avatar_url, pr.created_at,
+			`SELECT pr.handle, pr.avatar_url, pr.display_name, pr.bio, pr.location, pr.created_at,
 			        (SELECT count(*) FROM app.posts p WHERE p.author_id = pr.id AND p.parent_id IS NULL AND p.article_id IS NULL)
 			 FROM app.profiles pr WHERE pr.handle = $1`,
 			handle,
-		).Scan(&profile.Handle, &profile.AvatarURL, &profile.JoinedAt, &profile.Posts)
+		).Scan(&profile.Handle, &profile.AvatarURL, &profile.DisplayName, &profile.Bio, &profile.Location, &profile.JoinedAt, &profile.Posts)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PublicProfile{}, ErrNotFound
@@ -99,18 +95,21 @@ func (store *PostgresForumStore) GetPublicProfile(ctx context.Context, handle st
 	return profile, nil
 }
 
-// UpsertProfile creates or updates profile.AccountID's profile. A handle
-// another account holds returns ErrHandleTaken.
 func (store *PostgresForumStore) UpsertProfile(ctx context.Context, profile Profile) error {
 	err := db.WithUserTx(ctx, store.DB, profile.AccountID.String(), func(tx pgx.Tx) error {
 		_, err := tx.Exec(
 			ctx,
-			`INSERT INTO app.profiles (id, handle, avatar_url) VALUES ($1, $2, $3)
+			`INSERT INTO app.profiles (id, handle, avatar_url, display_name, bio, location) VALUES ($1, $2, $3, $4, $5, $6)
 			 ON CONFLICT (id) DO UPDATE
-			 SET handle = EXCLUDED.handle, avatar_url = EXCLUDED.avatar_url, updated_at = now()`,
+			 SET handle = EXCLUDED.handle, avatar_url = EXCLUDED.avatar_url,
+			     display_name = EXCLUDED.display_name, bio = EXCLUDED.bio, location = EXCLUDED.location,
+			     updated_at = now()`,
 			profile.AccountID,
 			profile.Handle,
 			profile.AvatarURL,
+			profile.DisplayName,
+			profile.Bio,
+			profile.Location,
 		)
 		return err
 	})
