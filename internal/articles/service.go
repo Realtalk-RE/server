@@ -217,7 +217,7 @@ func (service *ArticleService) ingestItem(ctx context.Context, item FeedItem) in
 		Sentiment:      rewritten.Sentiment,
 		SentimentLabel: rewritten.SentimentLabel,
 		Body:           append(service.pictureSection(ctx, articleID, item), stackSections(WithCitation(rewritten.Body, item))...),
-		Status:         StatusPendingReview,
+		Status:         StatusPublished,
 		PublishedAt:    publishedAt,
 	}
 	if err := service.store.Insert(ctx, article); err != nil {

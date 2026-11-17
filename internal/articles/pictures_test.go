@@ -273,7 +273,7 @@ func TestIngestStillStoresStoryWhenPictureFails(t *testing.T) {
 	item := FeedItem{SourceURL: "https://example.test/big", Title: "Big picture landlords rent story", ImageURL: "https://img.test/huge.jpg"}
 	article := ingestOne(t, item, mirror, nil)
 
-	if article.Status != StatusPendingReview {
+	if article.Status != StatusPublished {
 		t.Fatalf("status = %q", article.Status)
 	}
 	for _, section := range article.Body {

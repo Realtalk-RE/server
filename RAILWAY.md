@@ -178,7 +178,7 @@ LIMIT <n>;` (bootstrap, not a migration, so it's a manual step like step 2).
 
 A third, optional Railway service runs `cmd/articles-worker`: it fetches the
 feeds in `ARTICLE_FEED_URLS`, rewrites any new items into RealTalk's own
-voice via Claude, and stores them as `pending_review`. It's a one-shot
+voice via Claude, and stores them as `published`. It's a one-shot
 command, the same shape as the migrate service, not a long-running process
 - schedule it on a Railway cron trigger (e.g. hourly) the same way step 6
 already recommends a cron service for `scripts/backup.sh`.
@@ -207,10 +207,9 @@ one report per story, then rewrites the newest up to the per-run cap. Run
 `go run ./cmd/articles-worker --dry-run` to see what it would rewrite without
 touching the database or calling Claude.
 
-New articles land as `pending_review` and are invisible to
-`GET /api/v1/articles` until promoted to `published` (a manual
-`UPDATE app.articles SET status = 'published' WHERE id = ...` today - there
-is no admin UI for this yet).
+New articles land as `published` and show in `GET /api/v1/articles` right
+away. Editors (`ARTICLE_EDITOR_EMAILS`) can unpublish or reject a story on
+the web app's `/review` page.
 
 ## 8. Rolling back
 

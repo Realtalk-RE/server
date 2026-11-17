@@ -77,7 +77,7 @@ func TestIngestSkipsExistingItems(t *testing.T) {
 	}
 }
 
-func TestIngestInsertsNewItemsAsPendingReview(t *testing.T) {
+func TestIngestPublishesNewItemsWithoutReview(t *testing.T) {
 	fetcher := &fakeFetcher{itemsByFeed: map[string][]FeedItem{
 		"https://feed.test/a": {{SourceURL: "https://example.test/new", Title: "New item about Phoenix rents", SourceOutlet: "Example"}},
 	}}
@@ -90,8 +90,8 @@ func TestIngestInsertsNewItemsAsPendingReview(t *testing.T) {
 		t.Fatalf("expected 1 insert, got %d", len(store.inserted))
 	}
 	article := store.inserted[0]
-	if article.Status != StatusPendingReview {
-		t.Fatalf("expected status %q, got %q", StatusPendingReview, article.Status)
+	if article.Status != StatusPublished {
+		t.Fatalf("expected status %q, got %q", StatusPublished, article.Status)
 	}
 	if article.SourceURL != "https://example.test/new" {
 		t.Fatalf("unexpected source url: %q", article.SourceURL)
