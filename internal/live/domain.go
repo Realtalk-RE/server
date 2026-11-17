@@ -1,5 +1,3 @@
-// Package live answers one question for the web app's masthead: is the
-// channel live on YouTube right now, and if so, with what stream.
 package live
 
 import (
@@ -7,15 +5,11 @@ import (
 	"time"
 )
 
-// Config is the YouTube channel to watch. Both values are optional: with
-// either missing, the channel is always reported as not live, so the web app
-// simply hides its live banner.
 type Config struct {
 	APIKey    string
 	ChannelID string
 }
 
-// BroadcastState is YouTube's snippet.liveBroadcastContent for a video.
 type BroadcastState string
 
 const (
@@ -24,33 +18,40 @@ const (
 	BroadcastNone     BroadcastState = "none"
 )
 
-// Video is the slice of a YouTube video resource this package reads.
 type Video struct {
-	ID           string
-	Title        string
-	Channel      string
-	State        BroadcastState
-	StartedAt    time.Time // zero until the stream actually starts
-	EndedAt      time.Time // zero while it is still running
-	Viewers      int64     // concurrent viewers while live, else 0
-	ThumbnailURL string
-	PublishedAt  time.Time
-	Duration     time.Duration
-	Short        bool
+	ID                string
+	Title             string
+	Channel           string
+	State             BroadcastState
+	StartedAt         time.Time
+	EndedAt           time.Time
+	Viewers           int64
+	ThumbnailURL      string
+	LargeThumbnailURL string
+	PublishedAt       time.Time
+	Duration          time.Duration
+	Short             bool
 }
 
-// VideoItem is one entry of GET /api/v1/videos: a finished video on the
-// channel (uploads and past streams, never one that is live or scheduled).
+type FeedVideo struct {
+	ID    string
+	Short bool
+}
+
+type ChannelUploads struct {
+	PlaylistID string
+	Videos     []FeedVideo
+}
+
 type VideoItem struct {
 	ID          string `json:"id"`
 	Title       string `json:"title"`
 	URL         string `json:"url"`
 	Thumbnail   string `json:"thumbnail"`
-	Duration    string `json:"duration"`     // "12:48", "1:02:05"; "" when unknown
-	PublishedAt string `json:"published_at"` // RFC 3339; "" when unknown
+	Duration    string `json:"duration"`
+	PublishedAt string `json:"published_at"`
 }
 
-// Status is what GET /api/v1/live returns. Live false means "show nothing".
 type Status struct {
 	Live      bool   `json:"live"`
 	Title     string `json:"title,omitempty"`
@@ -60,8 +61,13 @@ type Status struct {
 	Thumbnail string `json:"thumbnail,omitempty"`
 }
 
-// VideoSource lists the channel's most recent videos (live streams
-// included), newest first.
 type VideoSource interface {
-	RecentVideos(ctx context.Context) ([]Video, error)
+	RecentUploads(ctx context.Context) (ChannelUploads, error)
+	Videos(ctx context.Context, ids []string) ([]Video, error)
+}
+
+type ChannelVideoStore interface {
+	StoredChannelVideoIDs(ctx context.Context, playlistID string, ids []string) (map[string]bool, error)
+	SaveChannelVideos(ctx context.Context, playlistID string, videos []Video, fetchedAt time.Time) error
+	ChannelVideos(ctx context.Context, playlistID string, limit int) ([]Video, error)
 }

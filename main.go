@@ -140,9 +140,10 @@ func run() error {
 		payments.SubscriptionMembership{Reader: payments.NewPostgresSubscriptionStore(pool)},
 	))
 
-	// The masthead's live banner: is the channel live on YouTube right now?
-	// YOUTUBE_API_KEY / YOUTUBE_CHANNEL_ID are optional; unset, it's never live.
-	liveHandler := live.NewHTTPHandler(live.NewLiveService(live.NewYouTubeVideoSource(live.ConfigFromEnv())))
+	liveHandler := live.NewHTTPHandler(live.NewLiveService(
+		live.NewYouTubeVideoSource(live.ConfigFromEnv()),
+		live.NewPostgresLiveStore(pool),
+	))
 
 	// Monthly median rent per metro from Zillow's public ZORI file, cached
 	// in memory; warmed now so the first visitor doesn't wait on the download.
@@ -196,10 +197,11 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("podcast shows: %w", err)
 	}
-	podcastHandler := podcasts.NewHTTPHandler(podcasts.NewService(podcastShows, podcasts.NewSourceReader(
+	podcastHandler := podcasts.NewHTTPHandler(podcasts.NewService(podcastShows,
 		podcasts.NewRSSReader(),
 		podcasts.NewYouTubePlaylistReader(podcasts.YouTubeAPIKeyFromEnv()),
-	)))
+		podcasts.NewPostgresPodcastStore(pool),
+	))
 
 	// Landlord tools: manager reviews, what members paid, shared deals.
 	landlordHandler := landlord.NewHTTPHandler(landlord.NewService(landlord.NewPostgresStore(pool)))

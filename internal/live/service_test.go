@@ -10,14 +10,79 @@ import (
 )
 
 type stubSource struct {
-	videos []Video
-	err    error
-	calls  int
+	videos  []Video
+	err     error
+	calls   int
+	lookups []string
 }
 
-func (source *stubSource) RecentVideos(context.Context) ([]Video, error) {
+const stubUploadsPlaylist = "UUchannel"
+
+func (source *stubSource) RecentUploads(context.Context) (ChannelUploads, error) {
 	source.calls++
-	return source.videos, source.err
+	if source.err != nil {
+		return ChannelUploads{}, source.err
+	}
+	feed := make([]FeedVideo, 0, len(source.videos))
+	for _, video := range source.videos {
+		feed = append(feed, FeedVideo{ID: video.ID, Short: video.Short})
+	}
+	return ChannelUploads{PlaylistID: stubUploadsPlaylist, Videos: feed}, nil
+}
+
+func (source *stubSource) Videos(ctx context.Context, ids []string) ([]Video, error) {
+	source.lookups = append(source.lookups, ids...)
+	wanted := map[string]bool{}
+	for _, id := range ids {
+		wanted[id] = true
+	}
+	var videos []Video
+	for _, video := range source.videos {
+		if wanted[video.ID] {
+			videos = append(videos, video)
+		}
+	}
+	return videos, nil
+}
+
+type memoryChannelStore struct {
+	videos map[string]map[string]Video
+}
+
+func newMemoryChannelStore() *memoryChannelStore {
+	return &memoryChannelStore{videos: map[string]map[string]Video{}}
+}
+
+func (store *memoryChannelStore) StoredChannelVideoIDs(ctx context.Context, playlistID string, ids []string) (map[string]bool, error) {
+	stored := map[string]bool{}
+	for _, id := range ids {
+		if _, ok := store.videos[playlistID][id]; ok {
+			stored[id] = true
+		}
+	}
+	return stored, nil
+}
+
+func (store *memoryChannelStore) SaveChannelVideos(ctx context.Context, playlistID string, videos []Video, fetchedAt time.Time) error {
+	if store.videos[playlistID] == nil {
+		store.videos[playlistID] = map[string]Video{}
+	}
+	for _, video := range videos {
+		store.videos[playlistID][video.ID] = video
+	}
+	return nil
+}
+
+func (store *memoryChannelStore) ChannelVideos(ctx context.Context, playlistID string, limit int) ([]Video, error) {
+	var videos []Video
+	for _, video := range store.videos[playlistID] {
+		videos = append(videos, video)
+	}
+	return videos, nil
+}
+
+func newTestService(source *stubSource) *LiveService {
+	return NewLiveService(source, newMemoryChannelStore())
 }
 
 func TestLiveStatusPicksOnlyAStreamOnAirNow(t *testing.T) {
@@ -56,7 +121,7 @@ func TestLiveStatusPicksOnlyAStreamOnAirNow(t *testing.T) {
 func TestStatusChecksYouTubeAtMostOncePerTTL(t *testing.T) {
 	now := time.Date(2026, 11, 12, 17, 0, 0, 0, time.UTC)
 	source := &stubSource{videos: []Video{{ID: "b", State: BroadcastLive, StartedAt: now}}}
-	service := NewLiveService(source)
+	service := newTestService(source)
 	service.now = func() time.Time { return now }
 
 	if !service.Status(context.Background()).Live {
@@ -80,7 +145,7 @@ func TestStatusChecksYouTubeAtMostOncePerTTL(t *testing.T) {
 func TestStatusKeepsLastKnownOnError(t *testing.T) {
 	now := time.Date(2026, 11, 12, 17, 0, 0, 0, time.UTC)
 	source := &stubSource{videos: []Video{{ID: "b", State: BroadcastLive, StartedAt: now}}}
-	service := NewLiveService(source)
+	service := newTestService(source)
 	service.now = func() time.Time { return now }
 	service.Status(context.Background())
 
@@ -92,9 +157,9 @@ func TestStatusKeepsLastKnownOnError(t *testing.T) {
 }
 
 func TestUnconfiguredSourceReportsNotLive(t *testing.T) {
-	videos, err := NewYouTubeVideoSource(Config{}).RecentVideos(context.Background())
-	if err != nil || videos != nil {
-		t.Fatalf("RecentVideos() = %v, %v; want nil, nil", videos, err)
+	uploads, err := NewYouTubeVideoSource(Config{}).RecentUploads(context.Background())
+	if err != nil || uploads.PlaylistID != "" || uploads.Videos != nil {
+		t.Fatalf("RecentUploads() = %+v, %v; want nothing", uploads, err)
 	}
 }
 
@@ -151,7 +216,7 @@ func TestVideosListsOnlyFinishedVideosNewestFirst(t *testing.T) {
 		{ID: "past-stream", State: BroadcastLive, StartedAt: now.Add(-3 * time.Hour), EndedAt: now.Add(-2 * time.Hour), PublishedAt: now.Add(-3 * time.Hour)},
 		{ID: "new", State: BroadcastNone, PublishedAt: now.Add(-time.Hour), Duration: 12*time.Minute + 48*time.Second, Title: "Mesa 3/2", ThumbnailURL: "https://i.ytimg.com/x.jpg"},
 	}}
-	service := NewLiveService(source)
+	service := newTestService(source)
 	service.now = func() time.Time { return now }
 
 	items := service.Videos(context.Background(), 10)
@@ -169,7 +234,6 @@ func TestVideosListsOnlyFinishedVideosNewestFirst(t *testing.T) {
 	if got := service.Videos(context.Background(), 1); len(got) != 1 {
 		t.Fatalf("limit 1 gave %d", len(got))
 	}
-	// Status and both Videos calls share one YouTube check.
 	service.Status(context.Background())
 	if source.calls != 1 {
 		t.Fatalf("calls = %d, want 1", source.calls)
@@ -182,7 +246,7 @@ func TestVideosLeavesOutShorts(t *testing.T) {
 		{ID: "short", State: BroadcastNone, PublishedAt: now, Duration: 40 * time.Second, Short: true},
 		{ID: "long", State: BroadcastNone, PublishedAt: now.Add(-time.Hour), Duration: 22 * time.Minute},
 	}}
-	service := NewLiveService(source)
+	service := newTestService(source)
 	service.now = func() time.Time { return now }
 
 	items := service.Videos(context.Background(), 10)
@@ -224,7 +288,7 @@ func TestVideosLeavesOutClipsUnderThreeMinutes(t *testing.T) {
 		{ID: "edge", State: BroadcastNone, PublishedAt: now.Add(-time.Minute), Duration: 3 * time.Minute},
 		{ID: "unknown", State: BroadcastNone, PublishedAt: now.Add(-2 * time.Minute)},
 	}}
-	service := NewLiveService(source)
+	service := newTestService(source)
 	service.now = func() time.Time { return now }
 
 	var ids []string
@@ -233,5 +297,55 @@ func TestVideosLeavesOutClipsUnderThreeMinutes(t *testing.T) {
 	}
 	if got := strings.Join(ids, ","); got != "edge,unknown" {
 		t.Fatalf("ids = %s, want edge,unknown", got)
+	}
+}
+
+func TestRefreshLooksUpOnlyVideosNotYetStored(t *testing.T) {
+	now := time.Date(2026, 11, 16, 17, 0, 0, 0, time.UTC)
+	source := &stubSource{videos: []Video{
+		{ID: "done", State: BroadcastNone, PublishedAt: now.Add(-time.Hour), Duration: 20 * time.Minute},
+		{ID: "soon", State: BroadcastUpcoming, PublishedAt: now.Add(time.Hour)},
+	}}
+	service := newTestService(source)
+	service.now = func() time.Time { return now }
+	service.Status(context.Background())
+
+	source.lookups = nil
+	now = now.Add(statusTTL)
+	items := service.Videos(context.Background(), 10)
+	if got := strings.Join(source.lookups, ","); got != "soon" {
+		t.Fatalf("second check looked up %q, want only the scheduled stream", got)
+	}
+	if len(items) != 1 || items[0].ID != "done" {
+		t.Fatalf("items = %+v, want the stored upload", items)
+	}
+}
+
+func TestRefreshWithEverythingStoredSpendsNoQuota(t *testing.T) {
+	now := time.Date(2026, 11, 16, 17, 0, 0, 0, time.UTC)
+	source := &stubSource{videos: []Video{{ID: "done", State: BroadcastNone, PublishedAt: now, Duration: 20 * time.Minute}}}
+	store := newMemoryChannelStore()
+	first := NewLiveService(source, store)
+	first.now = func() time.Time { return now }
+	first.Status(context.Background())
+
+	source.lookups = nil
+	restarted := NewLiveService(source, store)
+	restarted.now = func() time.Time { return now }
+	items := restarted.Videos(context.Background(), 10)
+	if len(source.lookups) != 0 {
+		t.Fatalf("restart looked up %v, want nothing", source.lookups)
+	}
+	if len(items) != 1 || items[0].ID != "done" {
+		t.Fatalf("items = %+v", items)
+	}
+	if restarted.Status(context.Background()).Live {
+		t.Fatal("a stored upload is never live")
+	}
+}
+
+func TestUploadsPlaylistIDSwapsTheChannelPrefix(t *testing.T) {
+	if got := uploadsPlaylistID("UCIjA0OsOnhxNI520ENsW8Yw"); got != "UUIjA0OsOnhxNI520ENsW8Yw" {
+		t.Fatalf("got %s", got)
 	}
 }

@@ -9,14 +9,11 @@ import (
 	"time"
 )
 
-// statusTTL is how long one YouTube check answers every request. At one
-// check a minute the poll costs ~1,440 quota units a day (of 10,000).
 const statusTTL = time.Minute
 
-// LiveService reports whether the channel is live, checking YouTube at most
-// once per statusTTL however many visitors ask.
 type LiveService struct {
 	source VideoSource
+	store  ChannelVideoStore
 	now    func() time.Time
 
 	mu        sync.Mutex
@@ -25,18 +22,12 @@ type LiveService struct {
 	checkedAt time.Time
 }
 
-// MaxVideos bounds GET /api/v1/videos; the uploads feed lists 15 at most.
 const MaxVideos = 15
 
-// NewLiveService returns a service backed by source.
-func NewLiveService(source VideoSource) *LiveService {
-	return &LiveService{source: source, now: time.Now}
+func NewLiveService(source VideoSource, store ChannelVideoStore) *LiveService {
+	return &LiveService{source: source, store: store, now: time.Now}
 }
 
-// Status returns the channel's live status. A failed check is logged and
-// reported as the last known status (not live, before any success), and is
-// not retried until statusTTL passes, so a YouTube outage can't turn into a
-// request storm.
 func (service *LiveService) Status(ctx context.Context) Status {
 	service.mu.Lock()
 	defer service.mu.Unlock()
@@ -44,8 +35,6 @@ func (service *LiveService) Status(ctx context.Context) Status {
 	return service.status
 }
 
-// Videos returns the channel's finished videos, newest first, from the same
-// once-per-statusTTL check the live banner uses - no extra YouTube quota.
 func (service *LiveService) Videos(ctx context.Context, limit int) []VideoItem {
 	service.mu.Lock()
 	defer service.mu.Unlock()
@@ -66,8 +55,6 @@ func (service *LiveService) Videos(ctx context.Context, limit int) []VideoItem {
 	return items
 }
 
-// refresh re-checks YouTube when the last check is older than statusTTL.
-// The caller holds mu.
 func (service *LiveService) refresh(ctx context.Context) {
 	now := service.now()
 	if !service.checkedAt.IsZero() && now.Sub(service.checkedAt) < statusTTL {
@@ -75,19 +62,93 @@ func (service *LiveService) refresh(ctx context.Context) {
 	}
 	service.checkedAt = now
 
-	videos, err := service.source.RecentVideos(ctx)
+	uploads, err := service.source.RecentUploads(ctx)
 	if err != nil {
 		slog.Error("Check YouTube live status", "error", err)
 		return
 	}
-	service.status = liveStatus(videos)
-	service.videos = append([]Video{}, videos...)
-	sort.SliceStable(service.videos, func(i, j int) bool {
-		return service.videos[i].PublishedAt.After(service.videos[j].PublishedAt)
-	})
+	if uploads.PlaylistID == "" {
+		service.status, service.videos = Status{}, nil
+		return
+	}
+	fetched, err := service.fetchUnstored(ctx, uploads)
+	if err != nil {
+		slog.Error("Check YouTube live status", "error", err)
+		return
+	}
+	service.status = liveStatus(fetched)
+	done := finishedVideos(fetched)
+	if err := service.store.SaveChannelVideos(ctx, uploads.PlaylistID, done, now); err != nil {
+		slog.Error("Save channel videos", "error", err)
+	}
+	stored, err := service.store.ChannelVideos(ctx, uploads.PlaylistID, MaxVideos)
+	if err != nil {
+		slog.Error("Read channel videos", "error", err)
+		stored = mergeVideos(done, service.videos)
+	}
+	service.videos = newestFirst(stored)
 }
 
-// finished is an ordinary upload, or a stream that has ended.
+func (service *LiveService) fetchUnstored(ctx context.Context, uploads ChannelUploads) ([]Video, error) {
+	ids := make([]string, 0, len(uploads.Videos))
+	shorts := map[string]bool{}
+	for _, video := range uploads.Videos {
+		ids = append(ids, video.ID)
+		shorts[video.ID] = video.Short
+	}
+	stored, err := service.store.StoredChannelVideoIDs(ctx, uploads.PlaylistID, ids)
+	if err != nil {
+		slog.Error("Read stored channel videos", "error", err)
+		stored = map[string]bool{}
+	}
+	pending := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if !stored[id] {
+			pending = append(pending, id)
+		}
+	}
+	if len(pending) == 0 {
+		return nil, nil
+	}
+	videos, err := service.source.Videos(ctx, pending)
+	if err != nil {
+		return nil, err
+	}
+	for index := range videos {
+		videos[index].Short = shorts[videos[index].ID]
+	}
+	return videos, nil
+}
+
+func finishedVideos(videos []Video) []Video {
+	done := make([]Video, 0, len(videos))
+	for _, video := range videos {
+		if finished(video) {
+			done = append(done, video)
+		}
+	}
+	return done
+}
+
+func mergeVideos(fresh, previous []Video) []Video {
+	seen := map[string]bool{}
+	merged := make([]Video, 0, len(fresh)+len(previous))
+	for _, video := range append(append([]Video{}, fresh...), previous...) {
+		if seen[video.ID] {
+			continue
+		}
+		seen[video.ID] = true
+		merged = append(merged, video)
+	}
+	return merged
+}
+
+func newestFirst(videos []Video) []Video {
+	sorted := append([]Video{}, videos...)
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].PublishedAt.After(sorted[j].PublishedAt) })
+	return sorted
+}
+
 func finished(video Video) bool {
 	switch video.State {
 	case BroadcastUpcoming:
@@ -119,7 +180,6 @@ func toVideoItem(video Video) VideoItem {
 	return item
 }
 
-// formatDuration writes "12:48" or "1:02:05"; "" for 0.
 func formatDuration(duration time.Duration) string {
 	if duration <= 0 {
 		return ""
@@ -132,8 +192,6 @@ func formatDuration(duration time.Duration) string {
 	return fmt.Sprintf("%d:%02d", minutes, secs)
 }
 
-// liveStatus picks the stream that is on air right now, if any: YouTube
-// says it's live, it has started, and it hasn't ended.
 func liveStatus(videos []Video) Status {
 	for _, video := range videos {
 		if video.State != BroadcastLive || video.StartedAt.IsZero() || !video.EndedAt.IsZero() {
