@@ -153,11 +153,25 @@ func NewImageStoreFromEnv() (*S3Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	base := strings.TrimRight(strings.TrimSpace(os.Getenv("BASE_URL")), "/")
-	if !isHTTPSLink(base) {
-		return nil, errors.New("BASE_URL must be an absolute https URL for article pictures")
+	base, err := pictureLinkBase(os.Getenv)
+	if err != nil {
+		return nil, err
 	}
 	return NewS3Store(config, base+ArticleImageRoute)
+}
+
+func pictureLinkBase(lookup func(string) string) (string, error) {
+	for _, name := range []string{"SITE_URL", "BASE_URL"} {
+		base := strings.TrimRight(strings.TrimSpace(lookup(name)), "/")
+		if base == "" {
+			continue
+		}
+		if !isHTTPSLink(base) {
+			return "", fmt.Errorf("%s must be an absolute https URL for article pictures", name)
+		}
+		return base, nil
+	}
+	return "", errors.New("set SITE_URL to the site's https address so article picture links work")
 }
 
 func NewImageMirrorFromEnv() (*ImageMirror, error) {

@@ -11,29 +11,33 @@ import (
 	"time"
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
+	"github.com/BetterGuests/BetterGuests-Server/internal/uploads"
 	"github.com/google/uuid"
 )
 
-// maxRequestBytes bounds a create-listing body.
 const maxRequestBytes = 16 << 10
 
-// UseCases is what the listing routes need. Service satisfies it.
 type UseCases interface {
 	Search(ctx context.Context, market Market, limit int) (SearchResult, error)
 	Get(ctx context.Context, id string) (Listing, error)
 	Create(ctx context.Context, actor uuid.UUID, input NewListing) (Listing, error)
 	Delete(ctx context.Context, actor uuid.UUID, id string) error
+	Lookup(ctx context.Context, query string) (PropertyDraft, error)
+	PhotoKey(ctx context.Context, id string) (string, error)
 }
 
-// HTTPHandler owns the /api/v1/listings routes.
 type HTTPHandler struct {
 	listings UseCases
+	photos   PhotoReader
 	now      func() time.Time
 }
 
-// NewHTTPHandler returns a handler backed by listings.
 func NewHTTPHandler(listings UseCases) *HTTPHandler {
 	return &HTTPHandler{listings: listings, now: time.Now}
+}
+
+func (handler *HTTPHandler) EnablePhotos(photos PhotoReader) {
+	handler.photos = photos
 }
 
 type posterView struct {
@@ -63,17 +67,38 @@ type listingView struct {
 	PropertyType  string     `json:"property_type"`
 	Units         int        `json:"units"`
 	DaysListed    int        `json:"days_listed"`
-	ListedAt      string     `json:"listed_at"` // RFC 3339, "" when unknown
+	ListedAt      string     `json:"listed_at"`
 	RentEstimate  int        `json:"rent_estimate"`
 	ListingURL    string     `json:"listing_url"`
 	ListingSite   string     `json:"listing_site"`
+	ImageURL      string     `json:"image_url"`
 	PostedBy      posterView `json:"posted_by"`
+}
+
+type propertyDraftView struct {
+	Market       Code    `json:"market"`
+	Title        string  `json:"title"`
+	Address      string  `json:"address"`
+	City         string  `json:"city"`
+	State        string  `json:"state"`
+	ZipCode      string  `json:"zip_code"`
+	Latitude     float64 `json:"latitude"`
+	Longitude    float64 `json:"longitude"`
+	Price        int     `json:"price"`
+	Bedrooms     int     `json:"bedrooms"`
+	Bathrooms    float64 `json:"bathrooms"`
+	SquareFeet   int     `json:"square_feet"`
+	PropertyType string  `json:"property_type"`
+	Units        int     `json:"units"`
+	RentEstimate int     `json:"rent_estimate"`
+	ListingURL   string  `json:"listing_url"`
+	ListingSite  string  `json:"listing_site"`
 }
 
 type sourceView struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`
-	AsOf string `json:"as_of"` // RFC 3339
+	AsOf string `json:"as_of"`
 }
 
 type createListingRequest struct {
@@ -94,6 +119,50 @@ type createListingRequest struct {
 	Units         int     `json:"units"`
 	RentEstimate  int     `json:"rent_estimate"`
 	ListingURL    string  `json:"listing_url"`
+	ImageKey      string  `json:"image_key"`
+}
+
+func (handler *HTTPHandler) Lookup(w http.ResponseWriter, r *http.Request) {
+	if _, ok := accounts.UserID(r.Context()); !ok {
+		writeError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+	draft, err := handler.listings.Lookup(r.Context(), r.URL.Query().Get("q"))
+	if err != nil {
+		writeListingError(w, "look up property", err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"property": propertyDraftView(draft)})
+}
+
+func (handler *HTTPHandler) Photo(w http.ResponseWriter, r *http.Request) {
+	if handler.photos == nil {
+		http.NotFound(w, r)
+		return
+	}
+	key, err := handler.listings.PhotoKey(r.Context(), r.PathValue("id"))
+	if errors.Is(err, ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		writeListingError(w, "read listing photo", err)
+		return
+	}
+	body, contentType, err := handler.photos.GetObject(r.Context(), key)
+	if errors.Is(err, uploads.ErrImageNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		writeListingError(w, "read listing photo", err)
+		return
+	}
+	defer func() { _ = body.Close() }()
+	w.Header().Set("Content-Type", string(contentType))
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	_, _ = io.Copy(w, body)
 }
 
 // List handles GET /api/v1/listings?market=PHX&limit=50. Public.
@@ -189,6 +258,7 @@ func (handler *HTTPHandler) Create(w http.ResponseWriter, r *http.Request) {
 		Units:         request.Units,
 		RentEstimate:  request.RentEstimate,
 		ListingURL:    request.ListingURL,
+		ImageKey:      request.ImageKey,
 	})
 	if err != nil {
 		writeListingError(w, "create listing", err)
@@ -240,6 +310,7 @@ func toListingView(listing Listing, now time.Time) listingView {
 		RentEstimate:  listing.RentEstimate,
 		ListingURL:    listing.ListingURL,
 		ListingSite:   listing.ListingSite,
+		ImageURL:      photoURL(listing),
 		PostedBy: posterView{
 			Name:      listing.PostedBy.Name,
 			Handle:    listing.PostedBy.Handle,
@@ -247,6 +318,13 @@ func toListingView(listing Listing, now time.Time) listingView {
 			Meta:      listing.PostedBy.Meta,
 		},
 	}
+}
+
+func photoURL(listing Listing) string {
+	if listing.ImageKey == "" {
+		return ""
+	}
+	return "/api/v1/listings/" + listing.ID + "/photo"
 }
 
 func writeListingError(w http.ResponseWriter, action string, err error) {
@@ -257,6 +335,8 @@ func writeListingError(w http.ResponseWriter, action string, err error) {
 		writeError(w, http.StatusNotFound, "not found")
 	case errors.Is(err, ErrProfileMissing):
 		writeError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, ErrLookupUnavailable):
+		writeError(w, http.StatusServiceUnavailable, err.Error())
 	default:
 		slog.Error("Listing request failed", "action", action, "error", err)
 		writeError(w, http.StatusInternalServerError, "something went wrong")

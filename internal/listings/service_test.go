@@ -20,6 +20,9 @@ type fakeSale struct {
 	getCalls     int
 	rentCalls    int
 	lastPageSize int
+	byAddress    map[string]Listing
+	lookupCalls  int
+	lastLookup   string
 }
 
 func (sale *fakeSale) SaleListings(ctx context.Context, market Market, limit int) ([]Listing, error) {
@@ -43,6 +46,16 @@ func (sale *fakeSale) SaleListing(ctx context.Context, id string) (Listing, erro
 func (sale *fakeSale) RentEstimate(ctx context.Context, listing Listing) (int, error) {
 	sale.rentCalls++
 	return sale.rent, sale.rentErr
+}
+
+func (sale *fakeSale) LookupAddress(ctx context.Context, address string) (Listing, error) {
+	sale.lookupCalls++
+	sale.lastLookup = address
+	listing, ok := sale.byAddress[address]
+	if !ok {
+		return Listing{}, ErrNotFound
+	}
+	return listing, nil
 }
 
 type fakeStore struct {
@@ -76,7 +89,7 @@ func (store *fakeStore) Get(ctx context.Context, id uuid.UUID) (Listing, error) 
 
 func (store *fakeStore) Create(ctx context.Context, record ListingRecord) error {
 	store.created = append(store.created, record)
-	store.listings = append(store.listings, Listing{ID: record.ID.String(), Source: SourceMember, Market: record.Market, Title: record.Title})
+	store.listings = append(store.listings, Listing{ID: record.ID.String(), Source: SourceMember, Market: record.Market, Title: record.Title, ImageKey: record.ImageKey})
 	return nil
 }
 
@@ -315,5 +328,151 @@ func TestDaysListed(t *testing.T) {
 	}
 	if got := (Listing{}).DaysListed(now); got != 0 {
 		t.Fatalf("unknown ListedAt = %d, want 0", got)
+	}
+}
+
+func TestAddressFromListingLinks(t *testing.T) {
+	cases := map[string]string{
+		"https://www.zillow.com/homedetails/1234-E-Main-St-Mesa-AZ-85201/12345_zpid/":                 "1234 E Main St Mesa, AZ 85201",
+		"https://www.redfin.com/AZ/Mesa/1234-E-Main-St-85201/home/987":                                "1234 E Main St, Mesa, AZ 85201",
+		"https://www.redfin.com/TX/Austin/500-Congress-Ave-78701/unit-4b/home/1":                      "500 Congress Ave Unit 4B, Austin, TX 78701",
+		"https://www.realtor.com/realestateandhomes-detail/1234-E-Main-St_Mesa_AZ_85201_M12345-67890": "1234 E Main St, Mesa, AZ 85201",
+		"http://zillow.com/homedetails/9-Elm-Ct-Las-Vegas-NV-89101/1_zpid/":                           "9 Elm Ct Las Vegas, NV 89101",
+	}
+	for link, want := range cases {
+		address, listingURL, err := addressFromQuery(link)
+		if err != nil || address != want || !strings.HasPrefix(listingURL, "https://") {
+			t.Errorf("addressFromQuery(%q) = %q, %q, %v; want %q", link, address, listingURL, err, want)
+		}
+	}
+}
+
+func TestAddressFromQueryKeepsTypedAddress(t *testing.T) {
+	address, listingURL, err := addressFromQuery("12 Main St, Mesa, AZ 85201")
+	if err != nil || address != "12 Main St, Mesa, AZ 85201" || listingURL != "" {
+		t.Fatalf("got %q %q %v", address, listingURL, err)
+	}
+}
+
+func TestAddressFromUnreadableLinkAsksForTheAddress(t *testing.T) {
+	for _, link := range []string{"https://www.zillow.com/b/some-building/", "https://broker.example.com/listing/42"} {
+		if _, _, err := addressFromQuery(link); !errors.Is(err, ErrInvalidListing) {
+			t.Errorf("addressFromQuery(%q) err = %v, want ErrInvalidListing", link, err)
+		}
+	}
+}
+
+func mesaLookupFixture() Listing {
+	return Listing{
+		Source: SourceRentCast, Title: "1234 E Main St", Address: "1234 E Main St, Mesa, AZ 85201",
+		City: "Mesa", State: "AZ", ZipCode: "85201", Latitude: 33.415, Longitude: -111.79,
+		Price: 412500, Bedrooms: 3, Bathrooms: 2, SquareFeet: 1480, PropertyType: "Single Family",
+		ListingURL: "https://www.zillow.com/homes/1234-E-Main-St,-Mesa,-AZ-85201_rb/",
+	}
+}
+
+func TestLookupFillsDraftAndCachesPerAddress(t *testing.T) {
+	link := "https://www.redfin.com/AZ/Mesa/1234-E-Main-St-85201/home/987"
+	sale := &fakeSale{rent: 2450, byAddress: map[string]Listing{"1234 E Main St, Mesa, AZ 85201": mesaLookupFixture()}}
+	service := NewService(sale, &fakeStore{})
+
+	draft, err := service.Lookup(context.Background(), link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if draft.Market != "PHX" || draft.Price != 412500 || draft.Bedrooms != 3 || draft.RentEstimate != 2450 ||
+		draft.ListingURL != link || draft.ListingSite != "Redfin" || draft.Title != "1234 E Main St" {
+		t.Fatalf("draft = %+v", draft)
+	}
+	if _, err := service.Lookup(context.Background(), link); err != nil {
+		t.Fatal(err)
+	}
+	if sale.lookupCalls != 1 || sale.rentCalls != 1 {
+		t.Fatalf("lookups = %d rents = %d, want one each", sale.lookupCalls, sale.rentCalls)
+	}
+}
+
+func TestLookupOfTypedAddressLinksToZillow(t *testing.T) {
+	sale := &fakeSale{byAddress: map[string]Listing{"1234 E Main St, Mesa, AZ 85201": mesaLookupFixture()}}
+	draft, err := NewService(sale, &fakeStore{}).Lookup(context.Background(), "1234 E Main St, Mesa, AZ 85201")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if draft.ListingSite != "Zillow" || !strings.HasPrefix(draft.ListingURL, "https://www.zillow.com/") {
+		t.Fatalf("draft = %+v", draft)
+	}
+}
+
+func TestLookupRejectsHomesOutsideTheMarkets(t *testing.T) {
+	seattle := mesaLookupFixture()
+	seattle.Latitude, seattle.Longitude = 47.6062, -122.3321
+	sale := &fakeSale{byAddress: map[string]Listing{"1 Pike St, Seattle, WA 98101": seattle}}
+	_, err := NewService(sale, &fakeStore{}).Lookup(context.Background(), "1 Pike St, Seattle, WA 98101")
+	if !errors.Is(err, ErrInvalidListing) || !strings.Contains(err.Error(), "Phoenix") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestLookupOfUnknownAddress(t *testing.T) {
+	_, err := NewService(&fakeSale{}, &fakeStore{}).Lookup(context.Background(), "nowhere")
+	if !errors.Is(err, ErrInvalidListing) {
+		t.Fatalf("err = %v, want ErrInvalidListing", err)
+	}
+}
+
+func TestLookupWithoutRentCastKey(t *testing.T) {
+	_, err := NewService(nil, &fakeStore{}).Lookup(context.Background(), "12 Main St, Mesa, AZ")
+	if !errors.Is(err, ErrLookupUnavailable) {
+		t.Fatalf("err = %v, want ErrLookupUnavailable", err)
+	}
+}
+
+func TestCreateKeepsTheMembersOwnPhoto(t *testing.T) {
+	store := &fakeStore{}
+	actor := uuid.New()
+	input := validListing()
+	input.ImageKey = "users/" + actor.String() + "/" + uuid.NewString() + ".jpg"
+	if _, err := NewService(nil, store).Create(context.Background(), actor, input); err != nil {
+		t.Fatal(err)
+	}
+	if store.created[0].ImageKey != input.ImageKey {
+		t.Fatalf("image key = %q", store.created[0].ImageKey)
+	}
+}
+
+func TestCreateRejectsPhotosTheMemberDidNotUpload(t *testing.T) {
+	actor := uuid.New()
+	cases := map[string]string{
+		"someone else's":  "users/" + uuid.NewString() + "/" + uuid.NewString() + ".jpg",
+		"a pdf":           "users/" + actor.String() + "/" + uuid.NewString() + ".pdf",
+		"outside uploads": "articles/" + uuid.NewString() + "/0123456789abcdef.jpg",
+		"a full url":      "https://evil.example.com/x.jpg",
+	}
+	for name, key := range cases {
+		t.Run(name, func(t *testing.T) {
+			input := validListing()
+			input.ImageKey = key
+			_, err := NewService(nil, &fakeStore{}).Create(context.Background(), actor, input)
+			if !errors.Is(err, ErrInvalidListing) {
+				t.Fatalf("err = %v, want ErrInvalidListing", err)
+			}
+		})
+	}
+}
+
+func TestPhotoKeyOnlyForListingsWithAPhoto(t *testing.T) {
+	withPhoto, withoutPhoto := uuid.New(), uuid.New()
+	store := &fakeStore{listings: []Listing{
+		{ID: withPhoto.String(), ImageKey: "users/a/b.jpg"},
+		{ID: withoutPhoto.String()},
+	}}
+	service := NewService(nil, store)
+	if key, err := service.PhotoKey(context.Background(), withPhoto.String()); err != nil || key != "users/a/b.jpg" {
+		t.Fatalf("key = %q err = %v", key, err)
+	}
+	for _, id := range []string{withoutPhoto.String(), "rc-1"} {
+		if _, err := service.PhotoKey(context.Background(), id); !errors.Is(err, ErrNotFound) {
+			t.Errorf("PhotoKey(%q) err = %v, want ErrNotFound", id, err)
+		}
 	}
 }

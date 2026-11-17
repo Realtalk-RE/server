@@ -127,6 +127,12 @@ photo) is up to that feature's endpoint.
   articles, by Clerk user ID or verified email. Unset = nobody.
 - `MCP_AUTHORIZATION_SERVER`, `MCP_RESOURCE_URL`, `SITE_URL`: the editor MCP
   (see below). Without `MCP_AUTHORIZATION_SERVER`, `/mcp` is not mounted.
+- `SITE_URL` is also the base for article picture links
+  (`SITE_URL/api/v1/article-images/...`), because the web site forwards `/api`
+  to this server. Without it, picture links fall back to `BASE_URL`. Set it to
+  `https://www.realtalkrealestate.com` on both the api and the articles worker:
+  `api.realtalkrealestate.com` has no DNS record, so links built from
+  `BASE_URL` don't load.
 
 ## Article voice
 

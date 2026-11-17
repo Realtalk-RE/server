@@ -2,9 +2,12 @@ package listings
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -38,9 +41,15 @@ type Service struct {
 	now     func() time.Time
 	newID   func() uuid.UUID
 
-	mu    sync.Mutex
-	sales map[Code]saleEntry
-	rents map[string]rentEntry
+	mu      sync.Mutex
+	sales   map[Code]saleEntry
+	rents   map[string]rentEntry
+	lookups map[string]lookupEntry
+}
+
+type lookupEntry struct {
+	listing   Listing
+	fetchedAt time.Time
 }
 
 type saleEntry struct {
@@ -63,6 +72,7 @@ func NewService(sale SaleSource, members MemberStore) *Service {
 		newID:   uuid.New,
 		sales:   map[Code]saleEntry{},
 		rents:   map[string]rentEntry{},
+		lookups: map[string]lookupEntry{},
 	}
 	// A typed nil (*RentCastSource)(nil) must not count as a source.
 	if source, ok := sale.(*RentCastSource); !ok || source != nil {
@@ -146,10 +156,12 @@ func (service *Service) Get(ctx context.Context, id string) (Listing, error) {
 	return service.withRent(ctx, listing), nil
 }
 
-// Create validates and stores a member's listing.
 func (service *Service) Create(ctx context.Context, actor uuid.UUID, input NewListing) (Listing, error) {
 	clean, err := validate(input)
 	if err != nil {
+		return Listing{}, err
+	}
+	if err := checkImageKey(clean.ImageKey, actor); err != nil {
 		return Listing{}, err
 	}
 	record := ListingRecord{ID: service.newID(), AuthorID: actor, NewListing: clean, CreatedAt: service.now()}
@@ -166,6 +178,238 @@ func (service *Service) Delete(ctx context.Context, actor uuid.UUID, id string) 
 		return ErrNotFound
 	}
 	return service.members.Delete(ctx, actor, listingID)
+}
+
+func (service *Service) PhotoKey(ctx context.Context, id string) (string, error) {
+	listingID, err := uuid.Parse(strings.TrimSpace(id))
+	if err != nil {
+		return "", ErrNotFound
+	}
+	listing, err := service.members.Get(ctx, listingID)
+	if err != nil {
+		return "", err
+	}
+	if listing.ImageKey == "" {
+		return "", ErrNotFound
+	}
+	return listing.ImageKey, nil
+}
+
+func (service *Service) Lookup(ctx context.Context, query string) (PropertyDraft, error) {
+	query = strings.TrimSpace(query)
+	if query == "" || len(query) > lookupQueryMaxBytes {
+		return PropertyDraft{}, invalid("paste a listing link or type an address")
+	}
+	address, listingURL, err := addressFromQuery(query)
+	if err != nil {
+		return PropertyDraft{}, err
+	}
+	if service.sale == nil {
+		return PropertyDraft{}, ErrLookupUnavailable
+	}
+	found, err := service.lookupAddress(ctx, address)
+	if errors.Is(err, ErrNotFound) {
+		return PropertyDraft{}, invalid("we couldn't find that address, check it and try again")
+	}
+	if err != nil {
+		return PropertyDraft{}, err
+	}
+	market, ok := marketNear(found.Latitude, found.Longitude)
+	if !ok {
+		return PropertyDraft{}, invalid("RealTalk covers " + coveredMarketNames() + " so far")
+	}
+	if listingURL == "" {
+		listingURL = found.ListingURL
+	}
+	return PropertyDraft{
+		Market:       market,
+		Title:        firstNonEmpty(found.Title, found.Address),
+		Address:      found.Address,
+		City:         found.City,
+		State:        strings.ToUpper(found.State),
+		ZipCode:      found.ZipCode,
+		Latitude:     found.Latitude,
+		Longitude:    found.Longitude,
+		Price:        found.Price,
+		Bedrooms:     found.Bedrooms,
+		Bathrooms:    found.Bathrooms,
+		SquareFeet:   found.SquareFeet,
+		PropertyType: memberPropertyType(found.PropertyType),
+		Units:        found.Units,
+		RentEstimate: found.RentEstimate,
+		ListingURL:   listingURL,
+		ListingSite:  SiteName(listingURL),
+	}, nil
+}
+
+func (service *Service) lookupAddress(ctx context.Context, address string) (Listing, error) {
+	cacheKey := normalizeAddress(address)
+	service.mu.Lock()
+	entry, ok := service.lookups[cacheKey]
+	service.mu.Unlock()
+	if ok && service.now().Sub(entry.fetchedAt) < rentTTL {
+		return entry.listing, nil
+	}
+	found, err := service.sale.LookupAddress(ctx, address)
+	if err != nil {
+		return Listing{}, err
+	}
+	if found.RentEstimate == 0 {
+		rent, err := service.sale.RentEstimate(ctx, found)
+		if err != nil {
+			slog.Error("Rent estimate for lookup", "error", err)
+		}
+		found.RentEstimate = rent
+	}
+	service.mu.Lock()
+	service.lookups[cacheKey] = lookupEntry{listing: found, fetchedAt: service.now()}
+	service.mu.Unlock()
+	return found, nil
+}
+
+func checkImageKey(key string, actor uuid.UUID) error {
+	if key == "" {
+		return nil
+	}
+	if !memberPhotoKey.MatchString(key) || !strings.HasPrefix(key, "users/"+actor.String()+"/") {
+		return invalid("the photo must be one you uploaded, as a JPEG, PNG or WebP")
+	}
+	return nil
+}
+
+var memberPhotoKey = regexp.MustCompile(`^users/[0-9a-f-]{36}/[0-9a-f-]{36}\.(jpg|png|webp)$`)
+
+func addressFromQuery(query string) (address string, listingURL string, err error) {
+	lower := strings.ToLower(query)
+	if strings.HasPrefix(lower, "http://") {
+		query = "https://" + query[len("http://"):]
+		lower = strings.ToLower(query)
+	}
+	if !strings.HasPrefix(lower, "https://") {
+		return query, "", nil
+	}
+	if err := checkListingURL(query); err != nil {
+		return "", "", err
+	}
+	parsed, _ := url.Parse(query)
+	address = addressFromListingPath(SiteName(query), parsed.Path)
+	if address == "" {
+		return "", "", invalid("we couldn't read an address from that link, type the address instead")
+	}
+	return address, query, nil
+}
+
+func addressFromListingPath(site, path string) string {
+	segments := strings.FieldsFunc(path, func(r rune) bool { return r == '/' })
+	switch site {
+	case "Zillow":
+		return zillowAddress(segments)
+	case "Redfin":
+		return redfinAddress(segments)
+	case "Realtor.com":
+		return realtorAddress(segments)
+	}
+	return ""
+}
+
+func zillowAddress(segments []string) string {
+	slug := segmentAfter(segments, "homedetails")
+	words := strings.Split(slug, "-")
+	count := len(words)
+	if count < 4 || !isZipCode(words[count-1]) || len(words[count-2]) != 2 {
+		return ""
+	}
+	return strings.Join(words[:count-2], " ") + ", " + strings.ToUpper(words[count-2]) + " " + words[count-1]
+}
+
+func redfinAddress(segments []string) string {
+	if len(segments) < 4 || len(segments[0]) != 2 {
+		return ""
+	}
+	state, city, slug := strings.ToUpper(segments[0]), strings.ReplaceAll(segments[1], "-", " "), segments[2]
+	words := strings.Split(slug, "-")
+	count := len(words)
+	if count < 2 || !isZipCode(words[count-1]) {
+		return ""
+	}
+	street := strings.Join(words[:count-1], " ")
+	if unit, found := strings.CutPrefix(segments[3], "unit-"); found {
+		street += " Unit " + strings.ToUpper(unit)
+	}
+	return street + ", " + city + ", " + state + " " + words[count-1]
+}
+
+func realtorAddress(segments []string) string {
+	parts := strings.Split(segmentAfter(segments, "realestateandhomes-detail"), "_")
+	if len(parts) < 4 || len(parts[2]) != 2 || !isZipCode(parts[3]) {
+		return ""
+	}
+	street := strings.ReplaceAll(parts[0], "-", " ")
+	city := strings.ReplaceAll(parts[1], "-", " ")
+	return street + ", " + city + ", " + strings.ToUpper(parts[2]) + " " + parts[3]
+}
+
+func segmentAfter(segments []string, marker string) string {
+	for i, segment := range segments {
+		if segment == marker && i+1 < len(segments) {
+			return segments[i+1]
+		}
+	}
+	return ""
+}
+
+func isZipCode(value string) bool {
+	if len(value) != 5 {
+		return false
+	}
+	for _, r := range value {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func memberPropertyType(rentcastType string) string {
+	if PropertyTypes[rentcastType] {
+		return rentcastType
+	}
+	if rentcastType == "Apartment" {
+		return "Multi-Family"
+	}
+	return ""
+}
+
+func marketNear(latitude, longitude float64) (Code, bool) {
+	if latitude == 0 && longitude == 0 {
+		return "", false
+	}
+	code := nearestMarket(latitude, longitude)
+	market := Markets[code]
+	return code, milesBetween(latitude, longitude, market.Latitude, market.Longitude) <= MarketReachMiles
+}
+
+func milesBetween(latitudeA, longitudeA, latitudeB, longitudeB float64) float64 {
+	const earthRadiusMiles = 3958.8
+	toRadians := func(degrees float64) float64 { return degrees * math.Pi / 180 }
+	dLat := toRadians(latitudeB - latitudeA)
+	dLon := toRadians(longitudeB - longitudeA)
+	h := math.Sin(dLat/2)*math.Sin(dLat/2) +
+		math.Cos(toRadians(latitudeA))*math.Cos(toRadians(latitudeB))*math.Sin(dLon/2)*math.Sin(dLon/2)
+	return 2 * earthRadiusMiles * math.Asin(math.Sqrt(h))
+}
+
+func coveredMarketNames() string {
+	codes := make([]string, 0, len(Markets))
+	for code := range Markets {
+		codes = append(codes, string(code))
+	}
+	sort.Strings(codes)
+	names := make([]string, 0, len(codes))
+	for _, code := range codes {
+		names = append(names, Markets[Code(code)].Name)
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
 // saleListings returns market's cached third-party listings, refreshing
@@ -268,6 +512,7 @@ func validate(input NewListing) (NewListing, error) {
 	input.ZipCode = strings.TrimSpace(input.ZipCode)
 	input.PropertyType = strings.TrimSpace(input.PropertyType)
 	input.ListingURL = strings.TrimSpace(input.ListingURL)
+	input.ImageKey = strings.TrimSpace(input.ImageKey)
 
 	switch {
 	case input.Title == "" || len([]rune(input.Title)) > 120:

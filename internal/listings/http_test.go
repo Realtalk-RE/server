@@ -3,13 +3,16 @@ package listings
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
+	"github.com/BetterGuests/BetterGuests-Server/internal/uploads"
 	"github.com/google/uuid"
 )
 
@@ -21,7 +24,106 @@ func newTestMux(service *Service) *http.ServeMux {
 	mux.HandleFunc("GET /api/v1/listings/{id}", handler.Get)
 	mux.HandleFunc("POST /api/v1/listings", handler.Create)
 	mux.HandleFunc("DELETE /api/v1/listings/{id}", handler.Delete)
+	mux.HandleFunc("GET /api/v1/listings/lookup", handler.Lookup)
+	mux.HandleFunc("GET /api/v1/listings/{id}/photo", handler.Photo)
 	return mux
+}
+
+type fakePhotos struct{ objects map[string]string }
+
+func (photos fakePhotos) GetObject(ctx context.Context, key string) (io.ReadCloser, uploads.ContentType, error) {
+	body, ok := photos.objects[key]
+	if !ok {
+		return nil, "", uploads.ErrImageNotFound
+	}
+	return io.NopCloser(strings.NewReader(body)), uploads.ContentTypeJPEG, nil
+}
+
+func TestPhotoEndpointServesTheListingsPhoto(t *testing.T) {
+	id := uuid.New()
+	store := &fakeStore{listings: []Listing{{ID: id.String(), Source: SourceMember, Market: "PHX", ImageKey: "users/a/b.jpg"}}}
+	handler := NewHTTPHandler(NewService(nil, store))
+	handler.EnablePhotos(fakePhotos{objects: map[string]string{"users/a/b.jpg": "jpeg-bytes"}})
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/listings/{id}", handler.Get)
+	mux.HandleFunc("GET /api/v1/listings/{id}/photo", handler.Photo)
+
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/listings/"+id.String()+"/photo", nil))
+	if response.Code != http.StatusOK || response.Body.String() != "jpeg-bytes" || response.Header().Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("status = %d type = %q body = %q", response.Code, response.Header().Get("Content-Type"), response.Body)
+	}
+
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/listings/"+id.String(), nil))
+	var body struct {
+		Listing listingView `json:"listing"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Listing.ImageURL != "/api/v1/listings/"+id.String()+"/photo" {
+		t.Fatalf("image_url = %q", body.Listing.ImageURL)
+	}
+}
+
+func TestPhotoEndpointWithoutStorage(t *testing.T) {
+	id := uuid.New()
+	store := &fakeStore{listings: []Listing{{ID: id.String(), ImageKey: "users/a/b.jpg"}}}
+	mux := newTestMux(NewService(nil, store))
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/listings/"+id.String()+"/photo", nil))
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("status = %d", response.Code)
+	}
+}
+
+func TestLookupEndpoint(t *testing.T) {
+	sale := &fakeSale{byAddress: map[string]Listing{"1234 E Main St, Mesa, AZ 85201": mesaLookupFixture()}}
+	mux := newTestMux(NewService(sale, &fakeStore{}))
+	target := "/api/v1/listings/lookup?q=" + url.QueryEscape("1234 E Main St, Mesa, AZ 85201")
+
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, target, nil))
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("signed-out status = %d", response.Code)
+	}
+
+	request := httptest.NewRequest(http.MethodGet, target, nil)
+	request = request.WithContext(accounts.WithUserID(context.Background(), uuid.New()))
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", response.Code, response.Body)
+	}
+	var body struct {
+		Property propertyDraftView `json:"property"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Property.Market != "PHX" || body.Property.Price != 412500 || body.Property.Latitude == 0 {
+		t.Fatalf("property = %+v", body.Property)
+	}
+
+	request = httptest.NewRequest(http.MethodGet, "/api/v1/listings/lookup?q=", nil)
+	request = request.WithContext(accounts.WithUserID(context.Background(), uuid.New()))
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("empty query status = %d", response.Code)
+	}
+}
+
+func TestLookupEndpointWithoutRentCast(t *testing.T) {
+	mux := newTestMux(NewService(nil, &fakeStore{}))
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/listings/lookup?q=12+Main+St", nil)
+	request = request.WithContext(accounts.WithUserID(context.Background(), uuid.New()))
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d", response.Code)
+	}
 }
 
 func TestListEndpoint(t *testing.T) {

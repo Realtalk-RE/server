@@ -296,8 +296,38 @@ func TestImageStoreNeedsHTTPSBaseURL(t *testing.T) {
 	t.Setenv("S3_BUCKET", "b")
 	t.Setenv("S3_ACCESS_KEY_ID", "k")
 	t.Setenv("S3_SECRET_ACCESS_KEY", "s")
+	t.Setenv("SITE_URL", "")
 	t.Setenv("BASE_URL", "http://api.test")
 	if _, err := NewImageStoreFromEnv(); err == nil || !strings.Contains(err.Error(), "BASE_URL") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestPictureLinksUseTheSiteAddressOverTheAPIAddress(t *testing.T) {
+	env := map[string]string{"SITE_URL": "https://www.site.test/", "BASE_URL": "https://api.site.test"}
+	base, err := pictureLinkBase(func(name string) string { return env[name] })
+	if err != nil || base != "https://www.site.test" {
+		t.Fatalf("base = %q, err = %v", base, err)
+	}
+}
+
+func TestPictureLinksFallBackToTheAPIAddressWithoutASiteAddress(t *testing.T) {
+	env := map[string]string{"BASE_URL": "https://api.site.test/"}
+	base, err := pictureLinkBase(func(name string) string { return env[name] })
+	if err != nil || base != "https://api.site.test" {
+		t.Fatalf("base = %q, err = %v", base, err)
+	}
+}
+
+func TestPictureLinksRejectAnInsecureSiteAddress(t *testing.T) {
+	env := map[string]string{"SITE_URL": "http://www.site.test", "BASE_URL": "https://api.site.test"}
+	if _, err := pictureLinkBase(func(name string) string { return env[name] }); err == nil || !strings.Contains(err.Error(), "SITE_URL") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestPictureLinksNeedAnAddress(t *testing.T) {
+	if _, err := pictureLinkBase(func(string) string { return "" }); err == nil || !strings.Contains(err.Error(), "SITE_URL") {
 		t.Fatalf("err = %v", err)
 	}
 }

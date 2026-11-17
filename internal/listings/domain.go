@@ -7,9 +7,11 @@ package listings
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"time"
 
+	"github.com/BetterGuests/BetterGuests-Server/internal/uploads"
 	"github.com/google/uuid"
 )
 
@@ -79,9 +81,10 @@ type Listing struct {
 	PropertyType  string
 	Units         int // 0 when unknown
 	ListedAt      time.Time
-	RentEstimate  int // monthly, whole dollars; 0 when unknown
+	RentEstimate  int
 	ListingURL    string
-	ListingSite   string // "Zillow", "Redfin", ...
+	ListingSite   string
+	ImageKey      string
 	PostedBy      Poster
 }
 
@@ -112,9 +115,38 @@ type NewListing struct {
 	Units         int
 	RentEstimate  int
 	ListingURL    string
+	ImageKey      string
 }
 
-// ListingRecord is a validated member listing ready to insert.
+type PropertyDraft struct {
+	Market       Code
+	Title        string
+	Address      string
+	City         string
+	State        string
+	ZipCode      string
+	Latitude     float64
+	Longitude    float64
+	Price        int
+	Bedrooms     int
+	Bathrooms    float64
+	SquareFeet   int
+	PropertyType string
+	Units        int
+	RentEstimate int
+	ListingURL   string
+	ListingSite  string
+}
+
+type PhotoReader interface {
+	GetObject(ctx context.Context, key string) (io.ReadCloser, uploads.ContentType, error)
+}
+
+const (
+	MarketReachMiles    = 60
+	lookupQueryMaxBytes = 2048
+)
+
 type ListingRecord struct {
 	ID       uuid.UUID
 	AuthorID uuid.UUID
@@ -139,6 +171,7 @@ type SaleSource interface {
 	SaleListings(ctx context.Context, market Market, limit int) ([]Listing, error)
 	SaleListing(ctx context.Context, id string) (Listing, error)
 	RentEstimate(ctx context.Context, listing Listing) (int, error)
+	LookupAddress(ctx context.Context, address string) (Listing, error)
 }
 
 // MemberStore persists member-posted listings.
@@ -152,12 +185,11 @@ type MemberStore interface {
 // E R R O R S ------------------------------------- //
 
 var (
-	ErrUnknownMarket  = errors.New("unknown market")
-	ErrNotFound       = errors.New("listing not found")
-	ErrProfileMissing = errors.New("pick a handle before posting a listing")
-	// ErrInvalidListing wraps every validation message; the message is
-	// written for people and safe to return.
-	ErrInvalidListing = errors.New("invalid listing")
+	ErrUnknownMarket     = errors.New("unknown market")
+	ErrNotFound          = errors.New("listing not found")
+	ErrProfileMissing    = errors.New("pick a handle before posting a listing")
+	ErrInvalidListing    = errors.New("invalid listing")
+	ErrLookupUnavailable = errors.New("address lookup is not available right now")
 )
 
 type validationError struct{ message string }

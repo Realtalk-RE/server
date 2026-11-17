@@ -185,13 +185,13 @@ func run() error {
 		forums.NewForumService(forums.NewPostgresForumStore(pool)).WithPeople(emailDirectory),
 	)
 
-	// Homes for sale on the map: member-posted listings merged with RentCast's
-	// active listings. RENTCAST_API_KEY is optional; unset, only member
-	// listings show. Every listing links to where it's actually listed.
 	listingsHandler := listings.NewHTTPHandler(listings.NewService(
 		listings.NewRentCastSource(listings.ConfigFromEnv()),
 		listings.NewPostgresMemberStore(pool),
 	))
+	if imageStore != nil {
+		listingsHandler.EnablePhotos(imageStore)
+	}
 
 	podcastShows, err := podcasts.DefaultShows()
 	if err != nil {
@@ -277,6 +277,8 @@ func run() error {
 	apiRoot.HandleFunc("GET /api/v1/videos", liveHandler.Videos)
 	apiRoot.HandleFunc("GET /api/v1/listings", listingsHandler.List)
 	apiRoot.HandleFunc("GET /api/v1/listings/{id}", listingsHandler.Get)
+	apiRoot.HandleFunc("GET /api/v1/listings/{id}/photo", listingsHandler.Photo)
+	apiRoot.Handle("GET /api/v1/listings/lookup", authenticator.Middleware(http.HandlerFunc(listingsHandler.Lookup)))
 	apiRoot.Handle("/", authenticator.Middleware(api))
 
 	server, err := createServer(routes(pool, origins, paymentHandler.Webhook, paymentHandler.MembershipPrices, articlesHandler.Articles, liveHandler.Status, editorMCPRoutes, apiRoot))

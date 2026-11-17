@@ -92,7 +92,7 @@ func (mirror *ImageMirror) StoreUpload(ctx context.Context, articleID uuid.UUID,
 func (mirror *ImageMirror) store(ctx context.Context, articleID uuid.UUID, body []byte, contentType ContentType) (string, error) {
 	publicBase := mirror.objects.PublicURL("")
 	if !isHTTPSLink(publicBase) {
-		return "", errors.New("the article picture link base must be https; set BASE_URL")
+		return "", errors.New("the article picture link base must be https; set SITE_URL")
 	}
 	digest := sha256.Sum256(body)
 	key := fmt.Sprintf("%s/%s/%s.%s", mirrorKeyPrefix, articleID, hex.EncodeToString(digest[:])[:mirrorHashLength], mirroredExtensions[contentType])
