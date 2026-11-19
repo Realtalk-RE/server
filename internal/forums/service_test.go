@@ -413,7 +413,7 @@ func TestFeedQueryAndLimits(t *testing.T) {
 func TestPublicProfileNormalisesHandleAndNarrowsFeed(t *testing.T) {
 	store := &storeStub{profile: Profile{Handle: "dana_doors"}}
 	service := newTestService(store)
-	profile, _, err := service.PublicProfile(context.Background(), uuid.Nil, " @Dana_Doors ", 0)
+	profile, _, err := service.PublicProfile(context.Background(), uuid.Nil, " @Dana_Doors ", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,9 +421,25 @@ func TestPublicProfileNormalisesHandleAndNarrowsFeed(t *testing.T) {
 		t.Fatalf("profile = %+v, query = %+v", profile, store.feedQuery)
 	}
 	for _, bad := range []string{"", "x", "no spaces", "nobody_here"} {
-		if _, _, err := service.PublicProfile(context.Background(), uuid.Nil, bad, 0); !errors.Is(err, ErrNotFound) {
+		if _, _, err := service.PublicProfile(context.Background(), uuid.Nil, bad, "", 0); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("%q: error = %v, want ErrNotFound", bad, err)
 		}
+	}
+}
+
+func TestPublicProfileReadsTheRequestedTab(t *testing.T) {
+	store := &storeStub{profile: Profile{Handle: "dana_doors"}}
+	service := newTestService(store)
+	for raw, want := range map[string]ProfileTab{"": ProfileTabPosts, "posts": ProfileTabPosts, "replies": ProfileTabReplies, "articles": ProfileTabArticles} {
+		if _, _, err := service.PublicProfile(context.Background(), uuid.Nil, "dana_doors", raw, 0); err != nil {
+			t.Fatalf("%q: %v", raw, err)
+		}
+		if store.feedQuery.Tab != want {
+			t.Fatalf("%q: tab = %q, want %q", raw, store.feedQuery.Tab, want)
+		}
+	}
+	if _, _, err := service.PublicProfile(context.Background(), uuid.Nil, "dana_doors", "doors", 0); !errors.Is(err, ErrInvalidQuery) {
+		t.Fatalf("unknown tab error = %v, want ErrInvalidQuery", err)
 	}
 }
 

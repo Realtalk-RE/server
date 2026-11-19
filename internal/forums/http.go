@@ -32,7 +32,7 @@ const (
 // ForumUseCases is the application capability the forum HTTP routes need.
 type ForumUseCases interface {
 	Profile(ctx context.Context, actor uuid.UUID) (Profile, error)
-	PublicProfile(ctx context.Context, viewer uuid.UUID, handle string, limit int) (PublicProfile, []Post, error)
+	PublicProfile(ctx context.Context, viewer uuid.UUID, handle, tab string, limit int) (PublicProfile, []Post, error)
 	SaveProfile(ctx context.Context, actor uuid.UUID, input ProfileInput) (Profile, error)
 	SetBanner(ctx context.Context, actor uuid.UUID, image []byte) error
 	RemoveBanner(ctx context.Context, actor uuid.UUID) error
@@ -354,7 +354,7 @@ func (handler *HTTPHandler) ArticleReplies(w http.ResponseWriter, r *http.Reques
 func (handler *HTTPHandler) GetPublicProfile(w http.ResponseWriter, r *http.Request) {
 	viewer, _ := accounts.UserID(r.Context())
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	profile, posts, err := handler.forum.PublicProfile(r.Context(), viewer, r.PathValue("handle"), limit)
+	profile, posts, err := handler.forum.PublicProfile(r.Context(), viewer, r.PathValue("handle"), r.URL.Query().Get("tab"), limit)
 	if err != nil {
 		writeForumError(w, "get public profile", err)
 		return

@@ -304,7 +304,6 @@ func (store *PostgresForumStore) GetPost(ctx context.Context, viewer, postID uui
 	return posts[0], nil
 }
 
-// ListFeed returns top-level posts, newest first.
 func (store *PostgresForumStore) ListFeed(ctx context.Context, viewer uuid.UUID, query FeedQuery) ([]Post, error) {
 	var posts []Post
 	err := store.withViewerTx(ctx, viewer, func(tx pgx.Tx) error {
@@ -312,11 +311,16 @@ func (store *PostgresForumStore) ListFeed(ctx context.Context, viewer uuid.UUID,
 		posts, err = queryPosts(
 			ctx, tx, viewer,
 			postColumns+`
-			 WHERE p.parent_id IS NULL AND p.article_id IS NULL AND ($2 = '' OR p.category = $2)
+			 WHERE (CASE $5
+			          WHEN 'replies' THEN p.parent_id IS NOT NULL
+			          WHEN 'articles' THEN p.parent_id IS NULL AND p.article_id IS NOT NULL
+			          ELSE p.parent_id IS NULL AND p.article_id IS NULL
+			        END)
+			   AND ($2 = '' OR p.category = $2)
 			   AND ($4 = '' OR pr.handle = $4)
 			 ORDER BY p.created_at DESC, p.id DESC
 			 LIMIT $3`,
-			nullableID(viewer), string(query.Category), query.Limit, query.Author,
+			nullableID(viewer), string(query.Category), query.Limit, query.Author, string(query.Tab),
 		)
 		return err
 	})

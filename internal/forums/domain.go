@@ -249,10 +249,18 @@ type Post struct {
 // every forum.
 type FeedQuery struct {
 	Category Category
-	// Author narrows the feed to one handle's posts; empty means everyone.
-	Author string
-	Limit  int
+	Author   string
+	Tab      ProfileTab
+	Limit    int
 }
+
+type ProfileTab string
+
+const (
+	ProfileTabPosts    ProfileTab = "posts"
+	ProfileTabReplies  ProfileTab = "replies"
+	ProfileTabArticles ProfileTab = "articles"
+)
 
 // ArticlePostsQuery selects the top-level takes on one article. Offset
 // pages through them for "Show more replies".

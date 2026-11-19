@@ -346,7 +346,7 @@ func TestArticleRepliesEndToEnd(t *testing.T) {
 			t.Fatalf("article take %s leaked into the forum feed", post.ID)
 		}
 	}
-	profile, _, err := service.PublicProfile(ctx, uuid.Nil, mustHandle(t, ctx, service, author), 10)
+	profile, _, err := service.PublicProfile(ctx, uuid.Nil, mustHandle(t, ctx, service, author), "", 10)
 	if err != nil {
 		t.Fatal(err)
 	}

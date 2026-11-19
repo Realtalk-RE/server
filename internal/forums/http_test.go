@@ -43,7 +43,7 @@ func (stub *useCasesStub) Feed(_ context.Context, viewer uuid.UUID, _ string, _ 
 	stub.feedUser = viewer
 	return []Post{stub.post}, stub.err
 }
-func (stub *useCasesStub) PublicProfile(_ context.Context, viewer uuid.UUID, handle string, _ int) (PublicProfile, []Post, error) {
+func (stub *useCasesStub) PublicProfile(_ context.Context, viewer uuid.UUID, handle, _ string, _ int) (PublicProfile, []Post, error) {
 	stub.feedUser = viewer
 	return PublicProfile{Handle: handle, JoinedAt: fixedNow, Posts: 1}, []Post{stub.post}, stub.err
 }

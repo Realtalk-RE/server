@@ -264,18 +264,20 @@ func (service *ForumService) Feed(ctx context.Context, viewer uuid.UUID, categor
 	return service.store.ListFeed(ctx, viewer, query)
 }
 
-// PublicProfile returns handle's public profile and its newest top-level
-// posts as viewer sees them. An unknown or malformed handle is ErrNotFound.
-func (service *ForumService) PublicProfile(ctx context.Context, viewer uuid.UUID, handle string, limit int) (PublicProfile, []Post, error) {
+func (service *ForumService) PublicProfile(ctx context.Context, viewer uuid.UUID, handle, tab string, limit int) (PublicProfile, []Post, error) {
 	clean := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(handle), "@"))
 	if !handlePattern.MatchString(clean) {
 		return PublicProfile{}, nil, ErrNotFound
+	}
+	profileTab, err := parseProfileTab(tab)
+	if err != nil {
+		return PublicProfile{}, nil, err
 	}
 	profile, err := service.store.GetPublicProfile(ctx, clean)
 	if err != nil {
 		return PublicProfile{}, nil, err
 	}
-	posts, err := service.store.ListFeed(ctx, viewer, FeedQuery{Author: clean, Limit: clampLimit(limit)})
+	posts, err := service.store.ListFeed(ctx, viewer, FeedQuery{Author: clean, Tab: profileTab, Limit: clampLimit(limit)})
 	if err != nil {
 		return PublicProfile{}, nil, err
 	}
@@ -473,6 +475,18 @@ func validateProfileInput(actor uuid.UUID, handle, avatarURL string) (Profile, e
 		return Profile{}, fmt.Errorf("%w: avatar must be an https URL or a default avatar", ErrInvalidProfile)
 	}
 	return Profile{AccountID: actor, Handle: cleanHandle, AvatarURL: cleanAvatar}, nil
+}
+
+func parseProfileTab(raw string) (ProfileTab, error) {
+	switch ProfileTab(raw) {
+	case "", ProfileTabPosts:
+		return ProfileTabPosts, nil
+	case ProfileTabReplies:
+		return ProfileTabReplies, nil
+	case ProfileTabArticles:
+		return ProfileTabArticles, nil
+	}
+	return "", fmt.Errorf("%w: unknown profile tab %q", ErrInvalidQuery, raw)
 }
 
 func validateFeedQuery(category string, limit int) (FeedQuery, error) {
