@@ -470,3 +470,86 @@ func TestProfileBannerEndToEnd(t *testing.T) {
 		t.Fatalf("after removal: %v, want ErrNotFound", err)
 	}
 }
+
+func TestEpisodeRepliesEndToEnd(t *testing.T) {
+	pool, ctx := integrationPool(t)
+	service := NewForumService(NewPostgresForumStore(pool))
+	author := newMember(t, ctx, pool, service, uniqueHandle("listener"))
+	fan := newMember(t, ctx, pool, service, uniqueHandle("fan"))
+	episode := "ep-" + uuid.NewString()
+
+	older, err := service.ReplyToEpisode(ctx, author, episode, "Great episode.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer, err := service.ReplyToEpisode(ctx, fan, episode, "The rent segment was useful.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if older.EpisodeID != episode || older.Category != "" || older.ArticleID != uuid.Nil {
+		t.Fatalf("comment = %+v", older)
+	}
+
+	if err := service.React(ctx, fan, older.ID, ReactionLike); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := service.Reply(ctx, fan, older.ID, "Agreed.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply.EpisodeID != episode {
+		t.Fatalf("reply episode = %q, want %q", reply.EpisodeID, episode)
+	}
+
+	top, more, err := service.EpisodeReplies(ctx, uuid.Nil, episode, "top", 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if more || len(top) != 2 || top[0].ID != older.ID || top[0].Replies != 1 || top[0].Reactions.Like != 1 {
+		t.Fatalf("top = %+v, more = %v", top, more)
+	}
+	latest, more, err := service.EpisodeReplies(ctx, uuid.Nil, episode, "latest", 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !more || len(latest) != 1 || latest[0].ID != newer.ID {
+		t.Fatalf("latest page 1 = %+v, more = %v", latest, more)
+	}
+
+	other, _, err := service.EpisodeReplies(ctx, uuid.Nil, "ep-"+uuid.NewString(), "top", 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(other) != 0 {
+		t.Fatalf("another episode shows %d comments, want 0", len(other))
+	}
+
+	feed, err := service.Feed(ctx, uuid.Nil, "", MaxListLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, post := range feed {
+		if post.EpisodeID != "" {
+			t.Fatalf("episode comment %s leaked into the forum feed", post.ID)
+		}
+	}
+	profile, _, err := service.PublicProfile(ctx, uuid.Nil, mustHandle(t, ctx, service, author), "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if profile.Posts != 0 {
+		t.Fatalf("profile counts %d posts, want 0", profile.Posts)
+	}
+
+	err = db.WithUserTx(ctx, pool, author.String(), func(tx pgx.Tx) error {
+		_, err := tx.Exec(
+			ctx,
+			`INSERT INTO app.posts (id, author_id, episode_id, category, body) VALUES ($1, $2, $3, 'land', 'both homes')`,
+			uuid.New(), author, episode,
+		)
+		return err
+	})
+	if err == nil {
+		t.Fatal("a post in a forum and on an episode was accepted")
+	}
+}

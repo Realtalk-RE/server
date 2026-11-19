@@ -38,6 +38,8 @@ type Service struct {
 	sale    SaleSource // nil when RENTCAST_API_KEY is unset
 	geocode Geocoder
 	images  ImageFinder
+	mirror  PhotoMirror
+	photos  Photos
 	members MemberStore
 	now     func() time.Time
 	newID   func() uuid.UUID
@@ -183,6 +185,16 @@ func (service *Service) WithImageFinder(images ImageFinder) *Service {
 	return service
 }
 
+func (service *Service) WithPhotoMirror(mirror PhotoMirror) *Service {
+	service.mirror = mirror
+	return service
+}
+
+func (service *Service) WithPhotos(photos Photos) *Service {
+	service.photos = photos
+	return service
+}
+
 func (service *Service) WithGeocoder(geocoder Geocoder) *Service {
 	service.geocode = geocoder
 	return service
@@ -209,7 +221,7 @@ func (service *Service) Lookup(ctx context.Context, query string) (PropertyDraft
 		listingURL = found.ListingURL
 	}
 	return PropertyDraft{
-		ImageURL:     service.listingImage(ctx, listingURL),
+		ImageURL:     service.listingImage(ctx, listingURL, found),
 		Market:       market,
 		Title:        firstNonEmpty(found.Title, found.Address),
 		Address:      found.Address,
@@ -230,13 +242,44 @@ func (service *Service) Lookup(ctx context.Context, query string) (PropertyDraft
 	}, nil
 }
 
-func (service *Service) listingImage(ctx context.Context, listingURL string) string {
+func (service *Service) listingImage(ctx context.Context, listingURL string, found Listing) string {
+	return service.compressedPhoto(ctx, service.sourcePhoto(ctx, listingURL, found))
+}
+
+func (service *Service) sourcePhoto(ctx context.Context, listingURL string, found Listing) string {
+	if image := service.mlsPhoto(ctx, found); image != "" {
+		return image
+	}
 	if service.images == nil || listingURL == "" {
 		return ""
 	}
 	image, err := service.images.FindImage(ctx, listingURL)
 	if err != nil {
 		slog.Info("Listing photo not found", "site", SiteName(listingURL), "error", err)
+		return ""
+	}
+	return image
+}
+
+func (service *Service) compressedPhoto(ctx context.Context, source string) string {
+	if source == "" || service.mirror == nil {
+		return source
+	}
+	stored, err := service.mirror.MirrorListingPhoto(ctx, source)
+	if err != nil {
+		slog.Warn("Listing photo kept uncompressed", "error", err)
+		return source
+	}
+	return stored
+}
+
+func (service *Service) mlsPhoto(ctx context.Context, found Listing) string {
+	if service.photos == nil || found.Title == "" {
+		return ""
+	}
+	image, err := service.photos.FindPhoto(ctx, found.Title, found.ZipCode)
+	if err != nil {
+		slog.Info("MLS photo not found", "error", err)
 		return ""
 	}
 	return image

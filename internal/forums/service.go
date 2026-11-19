@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -58,7 +59,8 @@ const (
 
 	// maxArticleOffset bounds how deep "Show more replies" can page, so an
 	// offset can't force the database to sort and skip an unbounded scan.
-	maxArticleOffset = 10000
+	maxArticleOffset   = 10000
+	maxEpisodeIDLength = 200
 )
 
 var (
@@ -339,6 +341,66 @@ func (service *ForumService) ReplyToArticle(ctx context.Context, actor, articleI
 	return service.store.GetPost(ctx, actor, record.ID)
 }
 
+func (service *ForumService) EpisodeReplies(ctx context.Context, viewer uuid.UUID, episodeID, sort string, limit, offset int) ([]Post, bool, error) {
+	if !validEpisodeID(episodeID) {
+		return nil, false, ErrNotFound
+	}
+	articleQuery, err := validateArticlePostsQuery(uuid.Nil, sort, limit, offset)
+	if err != nil {
+		return nil, false, err
+	}
+	page := EpisodePostsQuery{EpisodeID: episodeID, Sort: articleQuery.Sort, Limit: articleQuery.Limit + 1, Offset: articleQuery.Offset}
+	posts, err := service.store.ListEpisodePosts(ctx, viewer, page)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(posts) > articleQuery.Limit {
+		return posts[:articleQuery.Limit], true, nil
+	}
+	return posts, false, nil
+}
+
+func (service *ForumService) ReplyToEpisode(ctx context.Context, actor uuid.UUID, episodeID, body string) (Post, error) {
+	if !validEpisodeID(episodeID) {
+		return Post{}, ErrNotFound
+	}
+	trimmed, err := validateBody(body)
+	if err != nil {
+		return Post{}, err
+	}
+	record := PostRecord{
+		ID:        service.newID(),
+		AuthorID:  actor,
+		EpisodeID: &episodeID,
+		Body:      trimmed,
+		CreatedAt: service.now(),
+	}
+	if err := service.store.CreatePosts(ctx, actor, []PostRecord{record}, nil); err != nil {
+		return Post{}, err
+	}
+	return service.store.GetPost(ctx, actor, record.ID)
+}
+
+func validEpisodeID(id string) bool {
+	if id == "" || len(id) > maxEpisodeIDLength || !utf8.ValidString(id) {
+		return false
+	}
+	for _, r := range id {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func episodeOf(parent Post) *string {
+	if parent.EpisodeID == "" {
+		return nil
+	}
+	id := parent.EpisodeID
+	return &id
+}
+
 // CreatePost publishes a composed post: the first post with its poll and
 // embed, and every "Add to thread" post chained under it, in one
 // transaction.
@@ -371,6 +433,7 @@ func (service *ForumService) Reply(ctx context.Context, actor, parentID uuid.UUI
 		AuthorID:  actor,
 		ParentID:  &parent.ID,
 		ArticleID: articleOf(parent),
+		EpisodeID: episodeOf(parent),
 		Category:  parent.Category,
 		CityLabel: parent.CityLabel,
 		Body:      trimmed,

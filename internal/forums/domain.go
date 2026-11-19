@@ -173,6 +173,7 @@ type PostRecord struct {
 	AuthorID  uuid.UUID
 	ParentID  *uuid.UUID
 	ArticleID *uuid.UUID // set for a take on a story; Category is then empty
+	EpisodeID *string
 	Category  Category
 	CityLabel string
 	Sentiment Sentiment
@@ -226,6 +227,7 @@ type Post struct {
 	AuthorID   uuid.UUID
 	ParentID   uuid.UUID // uuid.Nil for a top-level post
 	ArticleID  uuid.UUID // uuid.Nil for a forum post
+	EpisodeID  string
 	Handle     string
 	AvatarURL  string
 	Category   Category
@@ -271,6 +273,13 @@ type ArticlePostsQuery struct {
 	Offset    int
 }
 
+type EpisodePostsQuery struct {
+	EpisodeID string
+	Sort      ArticleSort
+	Limit     int
+	Offset    int
+}
+
 type PublicProfile struct {
 	Handle      string
 	AvatarURL   string
@@ -301,6 +310,7 @@ type ForumStore interface {
 	ListFeed(ctx context.Context, viewer uuid.UUID, query FeedQuery) ([]Post, error)
 	ListReplies(ctx context.Context, viewer uuid.UUID, parentID uuid.UUID, limit int) ([]Post, error)
 	ListArticlePosts(ctx context.Context, viewer uuid.UUID, query ArticlePostsQuery) ([]Post, error)
+	ListEpisodePosts(ctx context.Context, viewer uuid.UUID, query EpisodePostsQuery) ([]Post, error)
 	UpdatePost(ctx context.Context, actor uuid.UUID, postID uuid.UUID, edit PostEdit, at time.Time) error
 	DeletePost(ctx context.Context, actor uuid.UUID, postID uuid.UUID) error
 	SetReaction(ctx context.Context, actor uuid.UUID, reactionID uuid.UUID, postID uuid.UUID, kind ReactionKind) error

@@ -42,6 +42,8 @@ type ForumUseCases interface {
 	Replies(ctx context.Context, viewer, parentID uuid.UUID, limit int) ([]Post, error)
 	ArticleReplies(ctx context.Context, viewer, articleID uuid.UUID, sort string, limit, offset int) ([]Post, bool, error)
 	ReplyToArticle(ctx context.Context, actor, articleID uuid.UUID, body string) (Post, error)
+	EpisodeReplies(ctx context.Context, viewer uuid.UUID, episodeID, sort string, limit, offset int) ([]Post, bool, error)
+	ReplyToEpisode(ctx context.Context, actor uuid.UUID, episodeID, body string) (Post, error)
 	CreatePost(ctx context.Context, actor uuid.UUID, input NewPost) (Post, error)
 	Reply(ctx context.Context, actor, parentID uuid.UUID, body string) (Post, error)
 	EditPost(ctx context.Context, actor, postID uuid.UUID, body string, sentiment Sentiment) (Post, error)
@@ -78,6 +80,7 @@ func (handler *HTTPHandler) PublicRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/profiles/{handle}", handler.GetPublicProfile)
 	mux.HandleFunc("GET /api/v1/profiles/{handle}/banner", handler.GetBanner)
 	mux.HandleFunc("GET /api/v1/articles/{slug}/replies", handler.ArticleReplies)
+	mux.HandleFunc("GET /api/v1/episodes/{id}/replies", handler.EpisodeReplies)
 }
 
 // Routes registers the routes that require a signed-in account.
@@ -91,6 +94,7 @@ func (handler *HTTPHandler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v1/posts/{id}", handler.DeletePost)
 	mux.HandleFunc("POST /api/v1/posts/{id}/replies", handler.Reply)
 	mux.HandleFunc("POST /api/v1/articles/{slug}/replies", handler.ReplyToArticle)
+	mux.HandleFunc("POST /api/v1/episodes/{id}/replies", handler.ReplyToEpisode)
 	mux.HandleFunc("PUT /api/v1/posts/{id}/reaction", handler.React)
 	mux.HandleFunc("DELETE /api/v1/posts/{id}/reaction", handler.Unreact)
 	mux.HandleFunc("PUT /api/v1/posts/{id}/repost", handler.Repost)
@@ -164,6 +168,7 @@ type postView struct {
 	ID         string        `json:"id"`
 	ParentID   string        `json:"parent_id"`
 	ArticleID  string        `json:"article_id"`
+	EpisodeID  string        `json:"episode_id"`
 	Handle     string        `json:"handle"`
 	AvatarURL  string        `json:"avatar_url"`
 	Category   Category      `json:"category"`
@@ -204,6 +209,7 @@ func toPostView(post Post, viewer uuid.UUID, now time.Time) postView {
 		MyReaction: post.MyReaction,
 		Reposted:   post.Reposted,
 		Mine:       viewer != uuid.Nil && viewer == post.AuthorID,
+		EpisodeID:  post.EpisodeID,
 	}
 	if post.ParentID != uuid.Nil {
 		view.ParentID = post.ParentID.String()
@@ -552,6 +558,44 @@ func (handler *HTTPHandler) ReplyToArticle(w http.ResponseWriter, r *http.Reques
 	post, err := handler.forum.ReplyToArticle(r.Context(), actor, articleID, request.Body)
 	if err != nil {
 		writeForumError(w, "reply to article", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"post": toPostView(post, actor, handler.now())})
+}
+
+func (handler *HTTPHandler) EpisodeReplies(w http.ResponseWriter, r *http.Request) {
+	viewer, _ := accounts.UserID(r.Context())
+	query := r.URL.Query()
+	limit, _ := strconv.Atoi(query.Get("limit"))
+	offset := 0
+	if raw := query.Get("offset"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "offset must be a number")
+			return
+		}
+		offset = parsed
+	}
+	posts, hasMore, err := handler.forum.EpisodeReplies(r.Context(), viewer, r.PathValue("id"), query.Get("sort"), limit, offset)
+	if err != nil {
+		writeForumError(w, "list episode replies", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"replies": handler.toPostViews(posts, viewer), "has_more": hasMore})
+}
+
+func (handler *HTTPHandler) ReplyToEpisode(w http.ResponseWriter, r *http.Request) {
+	actor, ok := requireActor(w, r)
+	if !ok {
+		return
+	}
+	var request replyRequest
+	if !decodeJSON(w, r, &request) {
+		return
+	}
+	post, err := handler.forum.ReplyToEpisode(r.Context(), actor, r.PathValue("id"), request.Body)
+	if err != nil {
+		writeForumError(w, "reply to episode", err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"post": toPostView(post, actor, handler.now())})

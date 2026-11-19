@@ -34,6 +34,10 @@ type ImageFinder interface {
 	FindImage(ctx context.Context, listingURL string) (string, error)
 }
 
+type PhotoMirror interface {
+	MirrorListingPhoto(ctx context.Context, sourceURL string) (string, error)
+}
+
 type PageImageFinder struct {
 	client *http.Client
 }
@@ -104,6 +108,14 @@ func checkImageURL(raw string) error {
 		return invalid("the photo must come from the Zillow, Realtor.com or Redfin listing")
 	}
 	return nil
+}
+
+func AllowImageHosts(hosts ...string) {
+	for _, host := range hosts {
+		if host != "" && !hostIn(host, listingImageHosts) {
+			listingImageHosts = append(listingImageHosts, strings.ToLower(host))
+		}
+	}
 }
 
 func hostIn(host string, domains []string) bool {

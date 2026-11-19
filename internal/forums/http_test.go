@@ -24,6 +24,7 @@ type useCasesStub struct {
 	deleted   uuid.UUID
 	feedUser  uuid.UUID
 	articleID uuid.UUID
+	episodeID string
 	sort      string
 	offset    int
 	more      bool
@@ -36,6 +37,15 @@ func (stub *useCasesStub) ArticleReplies(_ context.Context, viewer, articleID uu
 }
 func (stub *useCasesStub) ReplyToArticle(_ context.Context, actor, articleID uuid.UUID, body string) (Post, error) {
 	stub.editActor, stub.articleID, stub.body = actor, articleID, body
+	return stub.post, stub.err
+}
+
+func (stub *useCasesStub) EpisodeReplies(_ context.Context, viewer uuid.UUID, episodeID, sort string, _, offset int) ([]Post, bool, error) {
+	stub.feedUser, stub.episodeID, stub.sort, stub.offset = viewer, episodeID, sort, offset
+	return []Post{stub.post}, stub.more, stub.err
+}
+func (stub *useCasesStub) ReplyToEpisode(_ context.Context, actor uuid.UUID, episodeID, body string) (Post, error) {
+	stub.editActor, stub.episodeID, stub.body = actor, episodeID, body
 	return stub.post, stub.err
 }
 
@@ -395,5 +405,71 @@ func TestPutBannerInvalidImageIsBadRequest(t *testing.T) {
 	rec := serve(t, &useCasesStub{err: ErrInvalidBanner}, uuid.New(), http.MethodPut, "/api/v1/me/profile/banner", "x")
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("got %d", rec.Code)
+	}
+}
+
+func TestEpisodeRepliesIsPublicAndReadsTheEpisodeID(t *testing.T) {
+	stub := &useCasesStub{post: Post{ID: uuid.New(), EpisodeID: "dQw4w9WgXcQ", AuthorID: uuid.New(), CreatedAt: fixedNow, UpdatedAt: fixedNow}, more: true}
+	response := serve(t, stub, uuid.Nil, http.MethodGet, "/api/v1/episodes/dQw4w9WgXcQ/replies?sort=latest&offset=20", "")
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", response.Code, response.Body)
+	}
+	if stub.episodeID != "dQw4w9WgXcQ" || stub.sort != "latest" || stub.offset != 20 || stub.feedUser != uuid.Nil {
+		t.Fatalf("stub = %+v", stub)
+	}
+	var body struct {
+		Replies []postView `json:"replies"`
+		HasMore bool       `json:"has_more"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Replies) != 1 || !body.HasMore || body.Replies[0].EpisodeID != "dQw4w9WgXcQ" || body.Replies[0].Mine {
+		t.Fatalf("body = %+v", body)
+	}
+}
+
+func TestEpisodeRepliesDecodesEscapedIDs(t *testing.T) {
+	stub := &useCasesStub{post: Post{ID: uuid.New()}}
+	response := serve(t, stub, uuid.Nil, http.MethodGet, "/api/v1/episodes/https:%2F%2Fexample.com%2Fa.mp3/replies", "")
+	if response.Code != http.StatusOK || stub.episodeID != "https://example.com/a.mp3" {
+		t.Fatalf("status = %d, episodeID = %q", response.Code, stub.episodeID)
+	}
+}
+
+func TestEpisodeRepliesOffsetMustBeANumber(t *testing.T) {
+	response := serve(t, &useCasesStub{}, uuid.Nil, http.MethodGet, "/api/v1/episodes/abc/replies?offset=x", "")
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", response.Code)
+	}
+}
+
+func TestReplyToEpisodeUsesActorAndEpisodeID(t *testing.T) {
+	actor := uuid.New()
+	stub := &useCasesStub{post: Post{ID: uuid.New(), AuthorID: actor, EpisodeID: "abc"}}
+	response := serve(t, stub, actor, http.MethodPost, "/api/v1/episodes/abc/replies", `{"body":"Great episode."}`)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("status = %d: %s", response.Code, response.Body)
+	}
+	if stub.editActor != actor || stub.episodeID != "abc" || stub.body != "Great episode." {
+		t.Fatalf("stub = %+v", stub)
+	}
+	if !strings.Contains(response.Body.String(), `"mine":true`) {
+		t.Fatalf("body = %s, want the new comment marked mine", response.Body)
+	}
+}
+
+func TestReplyToEpisodeRequiresSignIn(t *testing.T) {
+	response := serve(t, &useCasesStub{}, uuid.Nil, http.MethodPost, "/api/v1/episodes/abc/replies", `{"body":"hi"}`)
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", response.Code)
+	}
+}
+
+func TestReplyToUnknownEpisodeIsNotFound(t *testing.T) {
+	stub := &useCasesStub{err: ErrNotFound}
+	response := serve(t, stub, uuid.New(), http.MethodPost, "/api/v1/episodes/abc/replies", `{"body":"x"}`)
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", response.Code)
 	}
 }

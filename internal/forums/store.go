@@ -36,7 +36,7 @@ func NewPostgresForumStore(pool *pgxpool.Pool) *PostgresForumStore {
 // account ID, or NULL for a signed-out visitor; every count is a lateral
 // aggregate so one query returns the whole page, never one query per post.
 const postColumns = `
-	SELECT p.id, p.author_id, p.parent_id, p.article_id, pr.handle, pr.avatar_url,
+	SELECT p.id, p.author_id, p.parent_id, p.article_id, p.episode_id, pr.handle, pr.avatar_url,
 	       p.category, p.city_label, p.sentiment, p.body, p.embed,
 	       p.created_at, p.updated_at,
 	       rc.likes, rc.bulls, rc.bears, COALESCE(rc.mine, ''),
@@ -84,7 +84,7 @@ func (store *PostgresForumStore) GetPublicProfile(ctx context.Context, handle st
 		return tx.QueryRow(
 			ctx,
 			`SELECT pr.handle, pr.avatar_url, pr.display_name, pr.bio, pr.location, pr.created_at,
-			        (SELECT count(*) FROM app.posts p WHERE p.author_id = pr.id AND p.parent_id IS NULL AND p.article_id IS NULL),
+			        (SELECT count(*) FROM app.posts p WHERE p.author_id = pr.id AND p.parent_id IS NULL AND p.article_id IS NULL AND p.episode_id IS NULL),
 			        COALESCE((SELECT extract(epoch FROM b.updated_at)::bigint FROM app.profile_banners b WHERE b.profile_id = pr.id), 0)
 			 FROM app.profiles pr WHERE pr.handle = $1`,
 			handle,
@@ -251,12 +251,13 @@ func insertPost(ctx context.Context, tx pgx.Tx, post PostRecord) error {
 	_, err = tx.Exec(
 		ctx,
 		`INSERT INTO app.posts
-			(id, author_id, parent_id, article_id, category, city_label, sentiment, body, embed, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $10)`,
+			(id, author_id, parent_id, article_id, episode_id, category, city_label, sentiment, body, embed, created_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $11)`,
 		post.ID,
 		post.AuthorID,
 		post.ParentID,
 		post.ArticleID,
+		post.EpisodeID,
 		string(post.Category),
 		post.CityLabel,
 		string(post.Sentiment),
@@ -314,7 +315,7 @@ func (store *PostgresForumStore) ListFeed(ctx context.Context, viewer uuid.UUID,
 			 WHERE (CASE $5
 			          WHEN 'replies' THEN p.parent_id IS NOT NULL
 			          WHEN 'articles' THEN p.parent_id IS NULL AND p.article_id IS NOT NULL
-			          ELSE p.parent_id IS NULL AND p.article_id IS NULL
+			          ELSE p.parent_id IS NULL AND p.article_id IS NULL AND p.episode_id IS NULL
 			        END)
 			   AND ($2 = '' OR p.category = $2)
 			   AND ($4 = '' OR pr.handle = $4)
@@ -385,6 +386,31 @@ func (store *PostgresForumStore) ListArticlePosts(ctx context.Context, viewer uu
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list article posts: %w", err)
+	}
+	return posts, nil
+}
+
+// ListEpisodePosts returns a page of the top-level comments on a podcast
+// episode in the query's sort order.
+func (store *PostgresForumStore) ListEpisodePosts(ctx context.Context, viewer uuid.UUID, query EpisodePostsQuery) ([]Post, error) {
+	order, ok := articlePostOrders[query.Sort]
+	if !ok {
+		return nil, fmt.Errorf("%w: unknown sort %q", ErrInvalidQuery, query.Sort)
+	}
+	var posts []Post
+	err := store.withViewerTx(ctx, viewer, func(tx pgx.Tx) error {
+		var err error
+		posts, err = queryPosts(
+			ctx, tx, viewer,
+			postColumns+`
+			 WHERE p.episode_id = $2 AND p.parent_id IS NULL`+order+`
+			 LIMIT $3 OFFSET $4`,
+			nullableID(viewer), query.EpisodeID, query.Limit, query.Offset,
+		)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list episode posts: %w", err)
 	}
 	return posts, nil
 }
@@ -662,11 +688,12 @@ func queryPosts(ctx context.Context, tx pgx.Tx, viewer uuid.UUID, sql string, ar
 func scanPost(row pgx.CollectableRow) (Post, error) {
 	var post Post
 	var parentID, articleID *uuid.UUID
+	var episodeID *string
 	var category, sentiment, mine string
 	var embed []byte
 	var likes, bulls, bears, replies, reposts, shares, views int64
 	if err := row.Scan(
-		&post.ID, &post.AuthorID, &parentID, &articleID, &post.Handle, &post.AvatarURL,
+		&post.ID, &post.AuthorID, &parentID, &articleID, &episodeID, &post.Handle, &post.AvatarURL,
 		&category, &post.CityLabel, &sentiment, &post.Body, &embed,
 		&post.CreatedAt, &post.UpdatedAt,
 		&likes, &bulls, &bears, &mine,
@@ -682,6 +709,9 @@ func scanPost(row pgx.CollectableRow) (Post, error) {
 	}
 	if articleID != nil {
 		post.ArticleID = *articleID
+	}
+	if episodeID != nil {
+		post.EpisodeID = *episodeID
 	}
 	post.Category = Category(category)
 	post.Sentiment = Sentiment(sentiment)

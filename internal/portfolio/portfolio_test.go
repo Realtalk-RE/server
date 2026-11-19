@@ -152,6 +152,9 @@ func serve(t *testing.T, service *Service, owner uuid.UUID, method, path, body s
 	mux := http.NewServeMux()
 	NewHTTPHandler(service).Routes(mux)
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
+	if body != "" {
+		request.Header.Set("Content-Type", "application/json")
+	}
 	if owner != uuid.Nil {
 		request = request.WithContext(accounts.WithUserID(context.Background(), owner))
 	}
@@ -205,5 +208,107 @@ func TestHTTPDeleteMissingIsNotFound(t *testing.T) {
 	recorder := serve(t, NewService(newMemoryStore()), uuid.New(), http.MethodDelete, "/api/v1/portfolio/"+uuid.NewString(), "")
 	if recorder.Code != http.StatusNotFound {
 		t.Fatalf("status = %d", recorder.Code)
+	}
+}
+
+func postWith(t *testing.T, contentType, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	mux := http.NewServeMux()
+	NewHTTPHandler(NewService(newMemoryStore())).Routes(mux)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/portfolio", strings.NewReader(body))
+	if contentType != "" {
+		request.Header.Set("Content-Type", contentType)
+	}
+	request = request.WithContext(accounts.WithUserID(context.Background(), uuid.New()))
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, request)
+	return recorder
+}
+
+func errorMessage(t *testing.T, recorder *httptest.ResponseRecorder) string {
+	t.Helper()
+	var body struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+		t.Fatalf("error body is not JSON: %s", recorder.Body)
+	}
+	return body.Error
+}
+
+func TestHTTPMalformedJSONSaysTheBodyIsNotValidJSON(t *testing.T) {
+	recorder := postWith(t, "application/json", `{"name":"x",`)
+	if recorder.Code != http.StatusBadRequest || errorMessage(t, recorder) != "request body is not valid JSON" {
+		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+}
+
+func TestHTTPEmptyBodySaysTheBodyIsEmpty(t *testing.T) {
+	recorder := postWith(t, "application/json", "")
+	if recorder.Code != http.StatusBadRequest || errorMessage(t, recorder) != "request body is empty" {
+		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+}
+
+func TestHTTPWrongFieldTypeNamesTheField(t *testing.T) {
+	recorder := postWith(t, "application/json", `{"name":"x","city":"y","type":"land","units":"many"}`)
+	if recorder.Code != http.StatusBadRequest || errorMessage(t, recorder) != "units must be a whole number" {
+		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+}
+
+func TestHTTPUnknownFieldNamesTheField(t *testing.T) {
+	recorder := postWith(t, "application/json", `{"name":"x","city":"y","type":"land","owner_id":"z"}`)
+	if recorder.Code != http.StatusBadRequest || errorMessage(t, recorder) != "unknown field owner_id" {
+		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+}
+
+func TestHTTPTrailingJSONIsRejected(t *testing.T) {
+	recorder := postWith(t, "application/json", `{"name":"x","city":"y","type":"land"}{"name":"z"}`)
+	if recorder.Code != http.StatusBadRequest || errorMessage(t, recorder) != "request body must contain one JSON object" {
+		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+}
+
+func TestHTTPNonObjectJSONIsRejected(t *testing.T) {
+	recorder := postWith(t, "application/json", `["name"]`)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+}
+
+func TestHTTPOversizedBodyIsTooLarge(t *testing.T) {
+	body := `{"name":"` + strings.Repeat("a", maxRequestBytes) + `"}`
+	recorder := postWith(t, "application/json", body)
+	if recorder.Code != http.StatusRequestEntityTooLarge || errorMessage(t, recorder) != "request body is too large" {
+		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+}
+
+func TestHTTPNonJSONContentTypeIsUnsupported(t *testing.T) {
+	recorder := postWith(t, "text/plain", `{"name":"x","city":"y","type":"land"}`)
+	if recorder.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+}
+
+func TestHTTPJSONContentTypeWithCharsetIsAccepted(t *testing.T) {
+	recorder := postWith(t, "application/json; charset=utf-8", `{"name":"x","city":"y","type":"land"}`)
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+}
+
+func TestHTTPFractionalAndHugeNumbersAreRejected(t *testing.T) {
+	for _, body := range []string{
+		`{"name":"x","city":"y","type":"land","monthly_rent":1.5}`,
+		`{"name":"x","city":"y","type":"land","purchase_price":99999999999999999999}`,
+		`{"name":"x","city":"y","type":"land","units":-1}`,
+	} {
+		recorder := postWith(t, "application/json", body)
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatalf("%s: status = %d, body = %s", body, recorder.Code, recorder.Body)
+		}
 	}
 }

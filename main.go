@@ -120,6 +120,7 @@ func run() error {
 	}
 	editors := articles.NewEditors(articles.ReviewConfigFromEnv(), emailDirectory)
 	articlesHandler.EnableReview(articleStore, editors)
+	var photoMirror *uploads.ImageMirror
 	imageStore, err := uploads.NewImageStoreFromEnv()
 	switch {
 	case errors.Is(err, uploads.ErrUploadsNotConfigured):
@@ -127,7 +128,8 @@ func run() error {
 	case err != nil:
 		return fmt.Errorf("article picture storage: %w", err)
 	default:
-		articlesHandler.EnablePictures(uploads.NewImageMirror(imageStore, nil))
+		photoMirror = uploads.NewImageMirror(imageStore, nil)
+		articlesHandler.EnablePictures(photoMirror)
 		articlesHandler.EnableArticleImages(imageStore)
 	}
 
@@ -191,10 +193,15 @@ func run() error {
 		forums.NewForumService(forums.NewPostgresForumStore(pool)).WithPeople(emailDirectory),
 	)
 
-	listingsHandler := listings.NewHTTPHandler(listings.NewService(
+	listingsService := listings.NewService(
 		listings.NewRentCastSource(listings.ConfigFromEnv()),
 		listings.NewPostgresMemberStore(pool),
-	).WithGeocoder(listings.NewCensusGeocoder()).WithImageFinder(listings.NewPageImageFinder()))
+	).WithGeocoder(listings.NewCensusGeocoder()).WithImageFinder(listings.NewPageImageFinder()).WithPhotos(bridgePhotos())
+	if photoMirror != nil {
+		listings.AllowImageHosts(photoMirror.PublicHost())
+		listingsService.WithPhotoMirror(photoMirror)
+	}
+	listingsHandler := listings.NewHTTPHandler(listingsService)
 
 	podcastShows, err := podcasts.DefaultShows()
 	if err != nil {
@@ -208,7 +215,7 @@ func run() error {
 
 	// Landlord tools: manager reviews, what members paid, shared deals.
 	landlordHandler := landlord.NewHTTPHandler(landlord.NewService(landlord.NewPostgresStore(pool)))
-	portfolioHandler := portfolio.NewHTTPHandler(portfolio.NewService(portfolio.NewPostgresStore(pool)))
+	portfolioHandler := portfolio.NewHTTPHandler(portfolio.NewService(portfolio.NewPostgresStore(pool)).WithValues(marketValues))
 
 	// "Would you buy this?" polls (/polls): members post a home, everyone
 	// votes Buy / Pass / Counter and may say why.
@@ -218,6 +225,7 @@ func run() error {
 	api.HandleFunc("POST /api/v1/checkout-sessions", paymentHandler.CreateCheckoutSession)
 	api.HandleFunc("GET /api/v1/me/billing", paymentHandler.Billing)
 	api.HandleFunc("POST /api/v1/billing-portal-sessions", paymentHandler.CreatePortalSession)
+	notifications.NewPreferencesHandler(notifications.NewPostgresPreferenceStore(pool)).Routes(api)
 	api.HandleFunc("POST /api/v1/meter", meterHandler.Use)
 	api.HandleFunc("GET /api/v1/review/articles", articlesHandler.ReviewQueue)
 	api.HandleFunc("PATCH /api/v1/review/articles/{id}", articlesHandler.Review)
@@ -303,6 +311,14 @@ func logPoolStatsPeriodically(pool *pgxpool.Pool) {
 	for range ticker.C {
 		db.LogPoolStats(pool)
 	}
+}
+
+func bridgePhotos() listings.Photos {
+	photos := listings.NewBridgePhotos(listings.BridgeConfigFromEnv())
+	if photos == nil {
+		return nil
+	}
+	return photos
 }
 
 func allowedOrigins() ([]string, error) {

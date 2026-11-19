@@ -41,13 +41,18 @@ type Input struct {
 	MonthlyRent     int
 	MonthlyMortgage int
 	MonthlyExpenses int
+	PurchasedOn     time.Time
 }
 
 type Property struct {
 	ID uuid.UUID
 	Input
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	ValueAsOf      time.Time
+	EstimatedValue int
+	ValueSource    string
+	History        []HistoryPoint
 }
 
 func (property Property) MonthlyCashFlow() int {
@@ -55,6 +60,9 @@ func (property Property) MonthlyCashFlow() int {
 }
 
 func (property Property) Value() int {
+	if property.EstimatedValue > 0 {
+		return property.EstimatedValue
+	}
 	if property.CurrentValue > 0 {
 		return property.CurrentValue
 	}
@@ -98,6 +106,9 @@ func (input Input) Normalized() (Input, error) {
 	input.City = strings.TrimSpace(input.City)
 	input.Market = strings.ToUpper(strings.TrimSpace(input.Market))
 	input.Type = strings.TrimSpace(input.Type)
+	if !input.PurchasedOn.IsZero() {
+		input.PurchasedOn = input.PurchasedOn.UTC().Truncate(24 * time.Hour)
+	}
 	if input.Units == 0 {
 		input.Units = 1
 	}

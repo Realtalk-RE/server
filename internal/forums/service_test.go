@@ -31,6 +31,7 @@ type storeStub struct {
 	replyLimit  int
 	deletedPost uuid.UUID
 	articleQ    ArticlePostsQuery
+	episodeQ    EpisodePostsQuery
 	articleRows []Post
 	taken       map[string]bool // handles other accounts hold
 	tried       []string        // handles CreateProfile was asked for
@@ -103,6 +104,10 @@ func (stub *storeStub) ListReplies(_ context.Context, _ uuid.UUID, _ uuid.UUID, 
 }
 func (stub *storeStub) ListArticlePosts(_ context.Context, _ uuid.UUID, query ArticlePostsQuery) ([]Post, error) {
 	stub.articleQ = query
+	return stub.articleRows, nil
+}
+func (stub *storeStub) ListEpisodePosts(_ context.Context, _ uuid.UUID, query EpisodePostsQuery) ([]Post, error) {
+	stub.episodeQ = query
 	return stub.articleRows, nil
 }
 func (stub *storeStub) UpdatePost(_ context.Context, _ uuid.UUID, _ uuid.UUID, edit PostEdit, _ time.Time) error {
@@ -752,5 +757,110 @@ func TestBannerLookupNormalisesHandle(t *testing.T) {
 	}
 	if _, err := newTestService(store).Banner(context.Background(), "../etc"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestEpisodeRepliesReportsMore(t *testing.T) {
+	rows := []Post{{ID: uuid.New()}, {ID: uuid.New()}, {ID: uuid.New()}}
+	tests := []struct {
+		name     string
+		rows     []Post
+		wantLen  int
+		wantMore bool
+	}{
+		{name: "a full page and one more", rows: rows, wantLen: 2, wantMore: true},
+		{name: "exactly a page", rows: rows[:2], wantLen: 2},
+		{name: "short page", rows: rows[:1], wantLen: 1},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			store := &storeStub{articleRows: test.rows}
+			posts, more, err := newTestService(store).EpisodeReplies(context.Background(), uuid.Nil, "abc123", "latest", 2, 4)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(posts) != test.wantLen || more != test.wantMore {
+				t.Fatalf("got %d posts, more=%v; want %d, %v", len(posts), more, test.wantLen, test.wantMore)
+			}
+			if store.episodeQ != (EpisodePostsQuery{EpisodeID: "abc123", Sort: ArticleSortLatest, Limit: 3, Offset: 4}) {
+				t.Fatalf("store query = %+v", store.episodeQ)
+			}
+		})
+	}
+}
+
+func TestEpisodeRepliesRejectsBadQueries(t *testing.T) {
+	service := newTestService(&storeStub{})
+	for name, call := range map[string]func() error{
+		"unknown sort": func() error {
+			_, _, err := service.EpisodeReplies(context.Background(), uuid.Nil, "abc", "hot", 5, 0)
+			return err
+		},
+		"negative": func() error {
+			_, _, err := service.EpisodeReplies(context.Background(), uuid.Nil, "abc", "top", 5, -1)
+			return err
+		},
+		"too deep": func() error {
+			_, _, err := service.EpisodeReplies(context.Background(), uuid.Nil, "abc", "top", 5, maxArticleOffset+1)
+			return err
+		},
+	} {
+		if err := call(); !errors.Is(err, ErrInvalidQuery) {
+			t.Fatalf("%s: error = %v, want ErrInvalidQuery", name, err)
+		}
+	}
+}
+
+func TestEpisodeIDsMustBeSafeShortText(t *testing.T) {
+	service := newTestService(&storeStub{})
+	for name, id := range map[string]string{
+		"empty":      "",
+		"spaces":     "   ",
+		"too long":   strings.Repeat("a", maxEpisodeIDLength+1),
+		"newline":    "abc\ndef",
+		"whitespace": "abc def",
+	} {
+		if _, _, err := service.EpisodeReplies(context.Background(), uuid.Nil, id, "top", 5, 0); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("read %s: error = %v, want ErrNotFound", name, err)
+		}
+		if _, err := service.ReplyToEpisode(context.Background(), uuid.New(), id, "hello"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("write %s: error = %v, want ErrNotFound", name, err)
+		}
+	}
+}
+
+func TestReplyToEpisodeBuildsAnEpisodePost(t *testing.T) {
+	store := &storeStub{}
+	actor := uuid.New()
+	if _, err := newTestService(store).ReplyToEpisode(context.Background(), actor, "dQw4w9WgXcQ", "  Great episode.  "); err != nil {
+		t.Fatal(err)
+	}
+	record := store.created[0]
+	if record.EpisodeID == nil || *record.EpisodeID != "dQw4w9WgXcQ" || record.ParentID != nil || record.ArticleID != nil {
+		t.Fatalf("record = %+v, want a top-level comment on the episode", record)
+	}
+	if record.Category != "" || record.CityLabel != "" || record.Body != "Great episode." || record.AuthorID != actor {
+		t.Fatalf("record = %+v", record)
+	}
+}
+
+func TestReplyToEpisodeRejectsEmptyBody(t *testing.T) {
+	store := &storeStub{}
+	if _, err := newTestService(store).ReplyToEpisode(context.Background(), uuid.New(), "abc", "   "); !errors.Is(err, ErrInvalidPost) {
+		t.Fatalf("error = %v, want ErrInvalidPost", err)
+	}
+	if store.created != nil {
+		t.Fatal("an empty comment reached the store")
+	}
+}
+
+func TestReplyInheritsParentEpisode(t *testing.T) {
+	store := &storeStub{post: Post{ID: uuid.New(), EpisodeID: "dQw4w9WgXcQ"}}
+	if _, err := newTestService(store).Reply(context.Background(), uuid.New(), store.post.ID, "Agreed."); err != nil {
+		t.Fatal(err)
+	}
+	record := store.created[0]
+	if record.EpisodeID == nil || *record.EpisodeID != "dQw4w9WgXcQ" || record.Category != "" {
+		t.Fatalf("record = %+v, want it to stay on the episode", record)
 	}
 }
