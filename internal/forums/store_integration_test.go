@@ -74,19 +74,35 @@ func TestForumStoreEndToEnd(t *testing.T) {
 		t.Fatalf("posting without a profile: %v, want ErrProfileMissing", err)
 	}
 
+	calculation := &Embed{Kind: EmbedCalculation, Calculation: &CalculationEmbed{Price: "412500", Down: "25", Rate: "6.75", Rent: "2450"}}
+	if _, err := service.CreatePost(ctx, author, NewPost{
+		Category: CategorySingleFamily,
+		Body:     "Both at once.",
+		Embed:    calculation,
+		Poll:     &NewPoll{Options: []string{"Yes", "No"}},
+	}); !errors.Is(err, ErrInvalidPost) {
+		t.Fatalf("posting a poll with an attachment: %v, want ErrInvalidPost", err)
+	}
+	attached, err := service.CreatePost(ctx, author, NewPost{Category: CategoryLand, Body: "Real numbers.", Embed: calculation})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attached.Embed == nil || attached.Embed.Calculation.Rent != "2450" {
+		t.Fatalf("attached post = %+v", attached)
+	}
+
 	post, err := service.CreatePost(ctx, author, NewPost{
 		Category:  CategorySingleFamily,
 		CityLabel: "PHX",
 		Sentiment: SentimentUp,
 		Body:      "Under contract in Mesa.",
-		Embed:     &Embed{Kind: EmbedCalculation, Calculation: &CalculationEmbed{Price: "412500", Down: "25", Rate: "6.75", Rent: "2450"}},
 		Poll:      &NewPoll{Options: []string{"Yes", "No"}},
 		Thread:    []string{"Seller cut $12.5k.", "Real numbers below."},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if post.Poll == nil || len(post.Poll.Options) != 2 || post.Embed == nil || post.Embed.Calculation.Rent != "2450" {
+	if post.Poll == nil || len(post.Poll.Options) != 2 {
 		t.Fatalf("created post = %+v", post)
 	}
 	if post.Replies != 1 {
