@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -201,5 +202,27 @@ func TestSecurityHeadersSetsBaselineHeaders(t *testing.T) {
 		if got := recorder.Header().Get(header); got != want {
 			t.Fatalf("header %s: got %q, want %q", header, got, want)
 		}
+	}
+}
+
+func TestRateLimitRejectionUsesTheJSONErrorShape(t *testing.T) {
+	handler := RateLimit(RateLimiterConfig{RequestsPerWindow: 1, Window: time.Minute})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	handler.ServeHTTP(httptest.NewRecorder(), request)
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if got := response.Header().Get("Content-Type"); got != "application/json" {
+		t.Fatalf("Content-Type = %q, want application/json", got)
+	}
+	var body map[string]string
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatalf("body %q is not JSON: %v", response.Body.String(), err)
+	}
+	if len(body) != 1 || body["error"] != "too many requests" {
+		t.Fatalf("body = %v", body)
 	}
 }

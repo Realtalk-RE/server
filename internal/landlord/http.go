@@ -36,6 +36,7 @@ func (handler *HTTPHandler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/v1/managers/{id}/review", handler.SaveReview)
 	mux.HandleFunc("DELETE /api/v1/managers/{id}/review", handler.DeleteReview)
 	mux.HandleFunc("POST /api/v1/prices", handler.ReportPrice)
+	mux.HandleFunc("DELETE /api/v1/prices/reports/{id}", handler.DeletePriceReport)
 	mux.HandleFunc("POST /api/v1/shared-deals", handler.ShareDeal)
 	mux.HandleFunc("DELETE /api/v1/shared-deals/{token}", handler.UnshareDeal)
 }
@@ -250,7 +251,6 @@ func (handler *HTTPHandler) Prices(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"zip": zip, "prices": views, "as_of": asOf, "min_reports": MinReports})
 }
 
-// ReportPrice handles POST /api/v1/prices.
 func (handler *HTTPHandler) ReportPrice(w http.ResponseWriter, r *http.Request) {
 	actor, ok := requireActor(w, r)
 	if !ok {
@@ -265,8 +265,22 @@ func (handler *HTTPHandler) ReportPrice(w http.ResponseWriter, r *http.Request) 
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	if err := handler.landlord.ReportPrice(r.Context(), actor, request.Zip, request.Service, request.Amount, request.PaidOn); err != nil {
+	id, err := handler.landlord.ReportPrice(r.Context(), actor, request.Zip, request.Service, request.Amount, request.PaidOn)
+	if err != nil {
 		writeLandlordError(w, "report price", err)
+		return
+	}
+	w.Header().Set("Location", "/api/v1/prices/reports/"+id.String())
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (handler *HTTPHandler) DeletePriceReport(w http.ResponseWriter, r *http.Request) {
+	actor, ok := requireActor(w, r)
+	if !ok {
+		return
+	}
+	if err := handler.landlord.DeletePriceReport(r.Context(), actor, r.PathValue("id")); err != nil {
+		writeLandlordError(w, "delete price report", err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

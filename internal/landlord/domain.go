@@ -169,7 +169,6 @@ const SharedDealTTL = 30 * 24 * time.Hour
 
 // S T O R E --------------------------------------- //
 
-// Store persists every landlord tool. viewer is uuid.Nil when signed out.
 type Store interface {
 	ListManagers(ctx context.Context, viewer uuid.UUID, market string) ([]Manager, error)
 	GetManager(ctx context.Context, viewer, id uuid.UUID) (Manager, error)
@@ -180,6 +179,7 @@ type Store interface {
 	PriceZips(ctx context.Context) ([]ZipSummary, error)
 	PriceSummary(ctx context.Context, zip string) ([]PriceLine, error)
 	CreatePriceReport(ctx context.Context, report PriceReport) error
+	DeletePriceReport(ctx context.Context, actor, id uuid.UUID) error
 
 	CreateSharedDeal(ctx context.Context, deal SharedDeal) error
 	GetSharedDeal(ctx context.Context, token string) (SharedDeal, error)

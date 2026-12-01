@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
 	"github.com/google/uuid"
@@ -18,6 +19,12 @@ import (
 // maxWebhookBodyBytes bounds how large a Stripe webhook request body is
 // allowed to be. Stripe's own payloads are well under this.
 const maxWebhookBodyBytes = 1 << 20
+
+const (
+	alreadySubscribedMessage  = "You already have Plus. Manage it in Settings."
+	checkoutInProgressMessage = "A checkout is already starting. Try again in a moment."
+	needsAttentionMessage     = "Your Plus subscription needs attention. Update billing in Settings."
+)
 
 // CheckoutSessionCreatorService is the application capability the
 // create-checkout-session HTTP route needs.
@@ -123,9 +130,6 @@ type CreateCheckoutSessionRequest struct {
 	Mode    CheckoutMode `json:"mode"`
 }
 
-// CreateCheckoutSession handles POST /api/v1/checkout-sessions. The
-// authenticated account is always the one the session is created for; a
-// client can never start a checkout on another account's behalf.
 func (handler *HTTPHandler) CreateCheckoutSession(w http.ResponseWriter, r *http.Request) {
 	accountID, ok := accounts.UserID(r.Context())
 	if !ok {
@@ -145,12 +149,21 @@ func (handler *HTTPHandler) CreateCheckoutSession(w http.ResponseWriter, r *http
 		return
 	}
 
-	// A client-supplied Idempotency-Key lets a retried request (e.g. a
-	// double-tapped "pay" button, or a client-side network retry) return the
-	// original checkout session instead of starting a second one.
 	checkoutURL, err := handler.checkout.CreateCheckoutSession(r.Context(), accountID, request.PriceID, request.Mode, r.Header.Get("Idempotency-Key"), handler.returnOrigin(r))
 	if errors.Is(err, ErrInvalidCheckout) {
 		writePaymentError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if errors.Is(err, ErrSubscriptionNeedsAttention) {
+		writePaymentError(w, http.StatusConflict, needsAttentionMessage)
+		return
+	}
+	if errors.Is(err, ErrAlreadySubscribed) {
+		writePaymentError(w, http.StatusConflict, alreadySubscribedMessage)
+		return
+	}
+	if errors.Is(err, ErrCheckoutInProgress) {
+		writePaymentError(w, http.StatusConflict, checkoutInProgressMessage)
 		return
 	}
 	if err != nil {
@@ -207,9 +220,6 @@ func toMembershipPriceView(price *Price) *membershipPriceView {
 	}
 }
 
-// Webhook handles POST /api/v1/stripe/webhook. It is mounted outside the
-// Clerk-authenticated API mux: the caller is Stripe, not a signed-in user,
-// so the Stripe-Signature header is what proves the request is genuine.
 func (handler *HTTPHandler) Webhook(w http.ResponseWriter, r *http.Request) {
 	payload, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxWebhookBodyBytes))
 	if err != nil {
@@ -224,7 +234,7 @@ func (handler *HTTPHandler) Webhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := handler.webhooks.HandleWebhookEvent(r.Context(), WebhookEvent{Type: string(event.Type), Raw: event.Data.Raw}); err != nil {
+	if err := handler.webhooks.HandleWebhookEvent(r.Context(), WebhookEvent{Type: string(event.Type), Raw: event.Data.Raw, CreatedAt: time.Unix(event.Created, 0).UTC()}); err != nil {
 		slog.Error("Handle Stripe webhook event", "type", event.Type, "error", err)
 		writePaymentError(w, http.StatusInternalServerError, "could not process webhook event")
 		return

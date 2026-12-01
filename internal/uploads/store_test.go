@@ -1,12 +1,8 @@
 package uploads
 
 import (
-	"context"
 	"errors"
-	"net/url"
-	"strings"
 	"testing"
-	"time"
 )
 
 func lookupFrom(values map[string]string) func(string) string {
@@ -49,67 +45,5 @@ func TestConfigDefaultsRegionToAuto(t *testing.T) {
 	}
 	if config.Region != DefaultRegion {
 		t.Fatalf("region = %q; want %q", config.Region, DefaultRegion)
-	}
-}
-
-func presignTestPNG(t *testing.T, env map[string]string) (string, *url.URL) {
-	t.Helper()
-	config, err := configFromLookup(lookupFrom(env))
-	if err != nil {
-		t.Fatalf("configFromLookup: %v", err)
-	}
-	presigner, err := NewS3Presigner(config)
-	if err != nil {
-		t.Fatalf("NewS3Presigner: %v", err)
-	}
-	signed, err := presigner.PresignPut(context.Background(), ObjectUpload{
-		Key:         "users/a/b.png",
-		ContentType: ContentTypePNG,
-		SizeBytes:   1234,
-		Lifetime:    5 * time.Minute,
-	})
-	if err != nil {
-		t.Fatalf("PresignPut: %v", err)
-	}
-	parsed, err := url.Parse(signed)
-	if err != nil {
-		t.Fatalf("parse %q: %v", signed, err)
-	}
-	return signed, parsed
-}
-
-func TestS3PresignerUsesVirtualHostedURLsByDefault(t *testing.T) {
-	signed, parsed := presignTestPNG(t, completeEnv())
-	if parsed.Host != "realtalk-uploads.account.r2.cloudflarestorage.com" || parsed.Path != "/users/a/b.png" {
-		t.Fatalf("url = %s", signed)
-	}
-}
-
-func TestS3PresignerUsesPathStyleWhenForced(t *testing.T) {
-	env := completeEnv()
-	env["S3_FORCE_PATH_STYLE"] = "true"
-	signed, parsed := presignTestPNG(t, env)
-	if parsed.Host != "account.r2.cloudflarestorage.com" || parsed.Path != "/realtalk-uploads/users/a/b.png" {
-		t.Fatalf("url = %s", signed)
-	}
-}
-
-func TestS3PresignerSignsContentTypeAndLengthIntoTheURL(t *testing.T) {
-	signed, parsed := presignTestPNG(t, completeEnv())
-	query := parsed.Query()
-	if query.Get("X-Amz-Expires") != "300" {
-		t.Fatalf("X-Amz-Expires = %q", query.Get("X-Amz-Expires"))
-	}
-	signedHeaders := query.Get("X-Amz-SignedHeaders")
-	for _, header := range []string{"content-length", "content-type", "host"} {
-		if !strings.Contains(signedHeaders, header) {
-			t.Fatalf("signed headers %q missing %s", signedHeaders, header)
-		}
-	}
-	if strings.Contains(signed, "test-secret-key") {
-		t.Fatalf("signed URL leaks the secret key")
-	}
-	if query.Has("x-amz-sdk-checksum-algorithm") {
-		t.Fatalf("signed URL requires a checksum the client won't send")
 	}
 }

@@ -148,3 +148,87 @@ func TestReadinessChecksDatabase(t *testing.T) {
 		})
 	}
 }
+
+const rateLimitedClient = "203.0.113.9:1234"
+
+func rateLimitHandler() http.Handler {
+	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	return routes(stubPinger{}, []string{"http://localhost:3000"}, nil, nil, nil, nil, nil, ok)
+}
+
+func statusFor(handler http.Handler, method, target string) int {
+	request := httptest.NewRequest(method, target, nil)
+	request.RemoteAddr = rateLimitedClient
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	return response.Code
+}
+
+func exhaust(t *testing.T, handler http.Handler, method, target string, limit int) {
+	t.Helper()
+	for i := 0; i < limit; i++ {
+		if code := statusFor(handler, method, target); code != http.StatusOK {
+			t.Fatalf("%s %s request %d: expected 200 within the limit, got %d", method, target, i+1, code)
+		}
+	}
+	if code := statusFor(handler, method, target); code != http.StatusTooManyRequests {
+		t.Fatalf("%s %s request %d: expected 429, got %d", method, target, limit+1, code)
+	}
+}
+
+func TestRoutesArticleImagesDoNotSpendTheAPILimit(t *testing.T) {
+	handler := rateLimitHandler()
+	for i := 0; i < 200; i++ {
+		if code := statusFor(handler, http.MethodGet, "/api/v1/article-images/story/picture.jpg"); code != http.StatusOK {
+			t.Fatalf("image request %d: got %d", i+1, code)
+		}
+	}
+
+	exhaust(t, handler, http.MethodGet, "/api/v1/listings", 60)
+}
+
+func TestRoutesArticleImagesHaveTheirOwnLimit(t *testing.T) {
+	exhaust(t, rateLimitHandler(), http.MethodGet, "/api/v1/article-images/story/picture.jpg", 600)
+}
+
+func TestRoutesArticleImageHeadAndGetShareTheImageLimit(t *testing.T) {
+	handler := rateLimitHandler()
+	exhaust(t, handler, http.MethodHead, "/api/v1/article-images/story/picture.jpg", 600)
+
+	if code := statusFor(handler, http.MethodGet, "/api/v1/article-images/story/other.jpg"); code != http.StatusTooManyRequests {
+		t.Fatalf("GET after HEAD exhausted the image limit: got %d", code)
+	}
+}
+
+func TestRoutesExhaustedAPILimitStillServesArticleImages(t *testing.T) {
+	handler := rateLimitHandler()
+	exhaust(t, handler, http.MethodGet, "/api/v1/listings", 60)
+
+	if code := statusFor(handler, http.MethodGet, "/api/v1/article-images/story/picture.jpg"); code != http.StatusOK {
+		t.Fatalf("image after the API limit: got %d", code)
+	}
+}
+
+func TestRoutesOnlyArticleImageReadsUseTheImageLimit(t *testing.T) {
+	cases := map[string]struct{ method, target string }{
+		"write to an image path":       {http.MethodPost, "/api/v1/article-images/story/picture.jpg"},
+		"delete of an image path":      {http.MethodDelete, "/api/v1/article-images/story/picture.jpg"},
+		"preflight of an image path":   {http.MethodOptions, "/api/v1/article-images/story/picture.jpg"},
+		"prefix without a slash":       {http.MethodGet, "/api/v1/article-images"},
+		"longer segment":               {http.MethodGet, "/api/v1/article-images-admin/picture.jpg"},
+		"dot segments leave images":    {http.MethodGet, "/api/v1/article-images/../listings"},
+		"encoded slash after prefix":   {http.MethodGet, "/api/v1/article-images%2Fpicture.jpg"},
+		"image path only in the query": {http.MethodGet, "/api/v1/listings?from=/api/v1/article-images/a.jpg"},
+	}
+	for name, test := range cases {
+		t.Run(name, func(t *testing.T) {
+			handler := rateLimitHandler()
+			for i := 0; i < 60; i++ {
+				statusFor(handler, test.method, test.target)
+			}
+			if code := statusFor(handler, test.method, test.target); code != http.StatusTooManyRequests {
+				t.Fatalf("request 61: expected 429, got %d", code)
+			}
+		})
+	}
+}

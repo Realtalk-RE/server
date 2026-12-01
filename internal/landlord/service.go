@@ -147,28 +147,39 @@ func (service *Service) Prices(ctx context.Context, zip string) ([]PriceLine, er
 	return sorted, nil
 }
 
-// ReportPrice records what the actor paid.
-func (service *Service) ReportPrice(ctx context.Context, actor uuid.UUID, zip, serviceID string, amount int, paidOn string) error {
+func (service *Service) ReportPrice(ctx context.Context, actor uuid.UUID, zip, serviceID string, amount int, paidOn string) (uuid.UUID, error) {
 	zip, serviceID = strings.TrimSpace(zip), strings.TrimSpace(serviceID)
 	now := service.now()
 	day, err := time.Parse("2006-01-02", strings.TrimSpace(paidOn))
 	switch {
 	case !zipPattern.MatchString(zip):
-		return invalid("zip must be 5 digits")
+		return uuid.Nil, invalid("zip must be 5 digits")
 	case ServiceLabel(serviceID) == "":
-		return invalid("unknown service")
+		return uuid.Nil, invalid("unknown service")
 	case amount < 0 || amount > 1_000_000:
-		return invalid("amount must be $0-$1,000,000")
+		return uuid.Nil, invalid("amount must be $0-$1,000,000")
 	case err != nil:
-		return invalid("paid on must be a date like 2026-11-02")
+		return uuid.Nil, invalid("paid on must be a date like 2026-11-02")
 	case day.After(now):
-		return invalid("paid on can't be in the future")
+		return uuid.Nil, invalid("paid on can't be in the future")
 	case day.Before(now.AddDate(-2, 0, 0)):
-		return invalid("only prices from the last two years count")
+		return uuid.Nil, invalid("only prices from the last two years count")
 	}
-	return service.store.CreatePriceReport(ctx, PriceReport{
+	report := PriceReport{
 		ID: service.newID(), Author: actor, Zip: zip, Service: serviceID, Amount: amount, PaidOn: day, Created: now,
-	})
+	}
+	if err := service.store.CreatePriceReport(ctx, report); err != nil {
+		return uuid.Nil, err
+	}
+	return report.ID, nil
+}
+
+func (service *Service) DeletePriceReport(ctx context.Context, actor uuid.UUID, id string) error {
+	reportID, err := uuid.Parse(id)
+	if err != nil {
+		return ErrNotFound
+	}
+	return service.store.DeletePriceReport(ctx, actor, reportID)
 }
 
 // S H A R E D   D E A L S ------------------------- //

@@ -51,8 +51,9 @@ type Service struct {
 }
 
 type lookupEntry struct {
-	listing   Listing
-	fetchedAt time.Time
+	listing      Listing
+	fetchedAt    time.Time
+	rentFailedAt time.Time
 }
 
 type saleEntry struct {
@@ -319,27 +320,67 @@ func (service *Service) locate(ctx context.Context, address string) (Listing, er
 
 func (service *Service) lookupAddress(ctx context.Context, address string) (Listing, error) {
 	cacheKey := normalizeAddress(address)
-	service.mu.Lock()
-	entry, ok := service.lookups[cacheKey]
-	service.mu.Unlock()
-	if ok && service.now().Sub(entry.fetchedAt) < rentTTL {
-		return entry.listing, nil
+	cached, ok := service.cachedLookup(cacheKey)
+	switch {
+	case !ok:
+		fetched, err := service.fetchLookup(ctx, address)
+		if err != nil {
+			return Listing{}, err
+		}
+		return service.storeLookup(cacheKey, fetched).listing, nil
+	case cached.rentRetryDue(service.now()):
+		return service.storeLookup(cacheKey, service.estimateLookupRent(ctx, cached)).listing, nil
+	default:
+		return cached.listing, nil
 	}
+}
+
+func (service *Service) fetchLookup(ctx context.Context, address string) (lookupEntry, error) {
 	found, err := service.sale.LookupAddress(ctx, address)
 	if err != nil {
-		return Listing{}, err
+		return lookupEntry{}, err
 	}
-	if found.RentEstimate == 0 {
-		rent, err := service.sale.RentEstimate(ctx, found)
-		if err != nil {
-			slog.Error("Rent estimate for lookup", "error", err)
-		}
-		found.RentEstimate = rent
+	entry := lookupEntry{listing: found, fetchedAt: service.now()}
+	if found.RentEstimate != 0 {
+		return entry, nil
 	}
+	return service.estimateLookupRent(ctx, entry), nil
+}
+
+func (entry lookupEntry) rentRetryDue(now time.Time) bool {
+	return !entry.rentFailedAt.IsZero() && now.Sub(entry.rentFailedAt) >= retryAfter
+}
+
+func (service *Service) estimateLookupRent(ctx context.Context, entry lookupEntry) lookupEntry {
+	rent, err := service.sale.RentEstimate(ctx, entry.listing)
+	if err != nil {
+		slog.Error("Rent estimate for lookup", "error", err)
+		entry.rentFailedAt = service.now()
+		return entry
+	}
+	entry.listing.RentEstimate = rent
+	entry.rentFailedAt = time.Time{}
+	return entry
+}
+
+func (service *Service) cachedLookup(cacheKey string) (lookupEntry, bool) {
 	service.mu.Lock()
-	service.lookups[cacheKey] = lookupEntry{listing: found, fetchedAt: service.now()}
-	service.mu.Unlock()
-	return found, nil
+	defer service.mu.Unlock()
+	entry, ok := service.lookups[cacheKey]
+	return entry, ok && service.now().Sub(entry.fetchedAt) < rentTTL
+}
+
+func (service *Service) storeLookup(cacheKey string, entry lookupEntry) lookupEntry {
+	service.mu.Lock()
+	defer service.mu.Unlock()
+	cached, ok := service.lookups[cacheKey]
+	failedAfterAnotherSucceeded := ok && !entry.rentFailedAt.IsZero() && cached.rentFailedAt.IsZero() &&
+		service.now().Sub(cached.fetchedAt) < rentTTL
+	if failedAfterAnotherSucceeded {
+		return cached
+	}
+	service.lookups[cacheKey] = entry
+	return entry
 }
 
 func addressFromQuery(query string) (address string, listingURL string, err error) {

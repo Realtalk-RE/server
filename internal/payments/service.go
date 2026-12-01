@@ -1,11 +1,13 @@
 package payments
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -16,20 +18,22 @@ import (
 // validation.
 var ErrInvalidCheckout = errors.New("invalid checkout request")
 
-// metadataAccountIDKey is the Stripe metadata key CreateCheckoutSession
-// stamps onto both the Checkout Session and, in subscription mode, the
-// Subscription it creates. Reading it back out of a webhook payload is how
-// HandleWebhookEvent recovers the account a Stripe object belongs to,
-// without a separate Stripe-customer-to-account lookup table.
+var ErrAlreadySubscribed = errors.New("account already has a subscription")
+
+var ErrSubscriptionNeedsAttention = fmt.Errorf("%w that needs attention", ErrAlreadySubscribed)
+
+var ErrCheckoutInProgress = errors.New("a checkout is already in progress")
+
 const metadataAccountIDKey = "account_id"
 
-// metadataPriceIDKey is the Stripe metadata key CreateCheckoutSession
-// stamps the requested Price ID under, so a webhook handler never has to
-// fetch line items back from Stripe to learn what was purchased.
 const metadataPriceIDKey = "price_id"
 
-// PaymentService owns the payment use cases: starting a checkout and
-// reconciling local billing state from Stripe's webhook events.
+const (
+	checkoutLifetime         = time.Hour
+	minimumCheckoutRemaining = 31 * time.Minute
+	checkoutKeyPrefix        = "checkout-"
+)
+
 type PaymentService struct {
 	checkout      CheckoutSessionCreator
 	prices        PriceFetcher
@@ -37,15 +41,10 @@ type PaymentService struct {
 	purchases     PurchaseStore
 	email         EmailSender
 	newID         func() uuid.UUID
+	now           func() time.Time
 	membership    MembershipPricing
 }
 
-// NewPaymentService returns a payment service backed by the given
-// capabilities. email may be nil, in which case payment confirmation emails
-// are skipped. membership, if either field is set, both allowlists
-// CreateCheckoutSession's subscription-mode price IDs to those two and
-// backs MembershipPrices; left zero-valued, any subscription price ID is
-// accepted and MembershipPrices returns an empty result.
 func NewPaymentService(
 	checkout CheckoutSessionCreator,
 	prices PriceFetcher,
@@ -61,19 +60,11 @@ func NewPaymentService(
 		purchases:     purchases,
 		email:         email,
 		newID:         uuid.New,
+		now:           time.Now,
 		membership:    membership,
 	}
 }
 
-// CreateCheckoutSession starts a Stripe Checkout Session for priceID in mode
-// and returns the URL the client should redirect to. idempotencyKey, if the
-// caller supplied one (normally from an Idempotency-Key request header),
-// makes a client's retry of the same request return the original session
-// instead of creating a second one; an empty key gets one generated so a
-// network-level retry inside the Stripe SDK's own client is still safe.
-// returnBaseURL is the site origin the checkout's success and cancel links
-// return to (the web origin the user started from); empty falls back to the
-// configured BASE_URL.
 func (service *PaymentService) CreateCheckoutSession(
 	ctx context.Context,
 	accountID uuid.UUID,
@@ -82,22 +73,200 @@ func (service *PaymentService) CreateCheckoutSession(
 	idempotencyKey string,
 	returnBaseURL string,
 ) (string, error) {
+	if err := service.validateCheckoutInput(priceID, mode); err != nil {
+		return "", err
+	}
+	current, err := service.subscriptions.CurrentSubscription(ctx, accountID.String(), accountID)
+	if err != nil {
+		return "", fmt.Errorf("read subscription before checkout: %w", err)
+	}
+	request := CheckoutRequest{
+		AccountID:      accountID,
+		PriceID:        priceID,
+		Mode:           mode,
+		CustomerID:     storedCustomerID(current),
+		IdempotencyKey: idempotencyKey,
+		ReturnBaseURL:  returnBaseURL,
+	}
+	if mode == CheckoutModePayment {
+		return service.startPaymentCheckout(ctx, request)
+	}
+	if current != nil && !isTerminalStatus(current.Status) {
+		return "", refusalFor(current.Status)
+	}
+	return service.startSubscriptionCheckout(ctx, request)
+}
+
+func (service *PaymentService) validateCheckoutInput(priceID string, mode CheckoutMode) error {
 	if priceID == "" {
-		return "", fmt.Errorf("%w: price_id is required", ErrInvalidCheckout)
+		return fmt.Errorf("%w: price_id is required", ErrInvalidCheckout)
 	}
 	if mode != CheckoutModePayment && mode != CheckoutModeSubscription {
-		return "", fmt.Errorf("%w: mode must be %q or %q", ErrInvalidCheckout, CheckoutModePayment, CheckoutModeSubscription)
+		return fmt.Errorf("%w: mode must be %q or %q", ErrInvalidCheckout, CheckoutModePayment, CheckoutModeSubscription)
 	}
 	if mode == CheckoutModeSubscription && service.hasMembershipAllowlist() {
 		if priceID != service.membership.MonthlyPriceID && priceID != service.membership.YearlyPriceID {
-			return "", fmt.Errorf("%w: price_id is not an offered subscription price", ErrInvalidCheckout)
+			return fmt.Errorf("%w: price_id is not an offered subscription price", ErrInvalidCheckout)
 		}
 	}
-	if idempotencyKey == "" {
-		idempotencyKey = service.newID().String()
-	}
+	return nil
+}
 
-	return service.checkout.CreateCheckoutSession(ctx, accountID, priceID, mode, idempotencyKey, returnBaseURL)
+func refusalFor(status SubscriptionStatus) error {
+	if grantsMembership(status) {
+		return ErrAlreadySubscribed
+	}
+	return ErrSubscriptionNeedsAttention
+}
+
+func storedCustomerID(subscription *Subscription) string {
+	if subscription == nil {
+		return ""
+	}
+	return subscription.StripeCustomerID
+}
+
+func (service *PaymentService) startPaymentCheckout(ctx context.Context, request CheckoutRequest) (string, error) {
+	if request.IdempotencyKey == "" {
+		request.IdempotencyKey = service.newID().String()
+	}
+	session, err := service.checkout.CreateCheckoutSession(ctx, request)
+	if err != nil {
+		return "", err
+	}
+	return session.URL, nil
+}
+
+func (service *PaymentService) startSubscriptionCheckout(ctx context.Context, request CheckoutRequest) (string, error) {
+	proposed := PendingCheckout{
+		AccountID:     request.AccountID,
+		AttemptID:     service.newID(),
+		PriceID:       request.PriceID,
+		CustomerID:    request.CustomerID,
+		ReturnBaseURL: request.ReturnBaseURL,
+		ExpiresAt:     service.now().Add(checkoutLifetime).Truncate(time.Second).UTC(),
+	}
+	pending, err := service.subscriptions.ReservePendingCheckout(ctx, request.AccountID.String(), proposed)
+	if err != nil {
+		return "", fmt.Errorf("reserve checkout: %w", err)
+	}
+	switch {
+	case pending.AttemptID == proposed.AttemptID:
+		return service.openCheckout(ctx, proposed)
+	case pending.SessionID != "":
+		return service.resumeCheckout(ctx, pending, proposed)
+	case !service.canStillCreate(pending):
+		return service.replaceCheckout(ctx, pending, proposed)
+	case sameCheckout(pending, proposed):
+		return service.openCheckout(ctx, pending)
+	default:
+		return "", ErrCheckoutInProgress
+	}
+}
+
+func (service *PaymentService) canStillCreate(pending PendingCheckout) bool {
+	return pending.ExpiresAt.Sub(service.now()) >= minimumCheckoutRemaining
+}
+
+func sameCheckout(a, b PendingCheckout) bool {
+	return a.PriceID == b.PriceID && a.CustomerID == b.CustomerID && a.ReturnBaseURL == b.ReturnBaseURL
+}
+
+func (service *PaymentService) resumeCheckout(ctx context.Context, pending, proposed PendingCheckout) (string, error) {
+	session, err := service.checkout.FetchCheckoutSession(ctx, pending.SessionID)
+	if err != nil {
+		return "", fmt.Errorf("read earlier checkout session: %w", err)
+	}
+	switch session.Status {
+	case CheckoutSessionOpen:
+		if sameCheckout(pending, proposed) {
+			return session.URL, nil
+		}
+		if err := service.expireReplacedCheckout(ctx, session.ID); err != nil {
+			return "", err
+		}
+	case CheckoutSessionComplete:
+		ended, err := service.subscriptionEnded(ctx, pending.AccountID, session.SubscriptionID)
+		if err != nil {
+			return "", err
+		}
+		if !ended {
+			return "", ErrAlreadySubscribed
+		}
+	case CheckoutSessionExpired:
+	default:
+		return "", fmt.Errorf("earlier checkout session has unknown status %q", session.Status)
+	}
+	return service.replaceCheckout(ctx, pending, proposed)
+}
+
+func (service *PaymentService) expireReplacedCheckout(ctx context.Context, sessionID string) error {
+	expireErr := service.checkout.ExpireCheckoutSession(ctx, sessionID)
+	if expireErr == nil {
+		return nil
+	}
+	latest, err := service.checkout.FetchCheckoutSession(ctx, sessionID)
+	if err == nil && latest.Status != CheckoutSessionOpen {
+		return ErrCheckoutInProgress
+	}
+	return fmt.Errorf("expire replaced checkout session: %w", expireErr)
+}
+
+func (service *PaymentService) subscriptionEnded(ctx context.Context, accountID uuid.UUID, stripeSubscriptionID string) (bool, error) {
+	subscription, err := service.subscriptions.FindSubscription(ctx, accountID.String(), stripeSubscriptionID)
+	if err != nil {
+		return false, fmt.Errorf("read subscription of earlier checkout: %w", err)
+	}
+	return subscription != nil && isTerminalStatus(subscription.Status), nil
+}
+
+func (service *PaymentService) replaceCheckout(ctx context.Context, stale, next PendingCheckout) (string, error) {
+	replaced, err := service.subscriptions.ReplacePendingCheckout(ctx, next.AccountID.String(), stale.AttemptID, next)
+	if err != nil {
+		return "", fmt.Errorf("replace checkout: %w", err)
+	}
+	if !replaced {
+		return "", ErrCheckoutInProgress
+	}
+	return service.openCheckout(ctx, next)
+}
+
+func (service *PaymentService) openCheckout(ctx context.Context, pending PendingCheckout) (string, error) {
+	session, err := service.checkout.CreateCheckoutSession(ctx, CheckoutRequest{
+		AccountID:      pending.AccountID,
+		PriceID:        pending.PriceID,
+		Mode:           CheckoutModeSubscription,
+		CustomerID:     pending.CustomerID,
+		IdempotencyKey: checkoutKeyPrefix + pending.AttemptID.String(),
+		ReturnBaseURL:  pending.ReturnBaseURL,
+		ExpiresAt:      pending.ExpiresAt,
+	})
+	if errors.Is(err, ErrCheckoutInProgress) {
+		return "", err
+	}
+	if err != nil {
+		service.releaseCheckout(ctx, pending)
+		return "", err
+	}
+	saved, err := service.subscriptions.SaveCheckoutSession(ctx, pending.AccountID.String(), pending.AccountID, pending.AttemptID, session.ID)
+	if err != nil {
+		service.releaseCheckout(ctx, pending)
+		return "", fmt.Errorf("save checkout session: %w", err)
+	}
+	if !saved {
+		if err := service.checkout.ExpireCheckoutSession(context.WithoutCancel(ctx), session.ID); err != nil {
+			slog.Error("Expire superseded checkout session", "error", err)
+		}
+		return "", ErrCheckoutInProgress
+	}
+	return session.URL, nil
+}
+
+func (service *PaymentService) releaseCheckout(ctx context.Context, pending PendingCheckout) {
+	err := service.subscriptions.ReleasePendingCheckout(context.WithoutCancel(ctx), pending.AccountID.String(), pending.AccountID, pending.AttemptID)
+	if err != nil {
+		slog.Error("Release pending checkout", "error", err)
+	}
 }
 
 func (service *PaymentService) hasMembershipAllowlist() bool {
@@ -128,16 +297,12 @@ func (service *PaymentService) MembershipPrices(ctx context.Context) (Membership
 	return result, nil
 }
 
-// HandleWebhookEvent reconciles local billing state from a verified Stripe
-// webhook event. Event types this function doesn't switch on are ignored:
-// a Stripe webhook endpoint commonly receives more event types than any one
-// consumer needs to act on.
 func (service *PaymentService) HandleWebhookEvent(ctx context.Context, event WebhookEvent) error {
 	switch event.Type {
 	case "checkout.session.completed":
 		return service.handleCheckoutCompleted(ctx, event.Raw)
-	case "customer.subscription.updated", "customer.subscription.deleted":
-		return service.handleSubscriptionChanged(ctx, event.Raw)
+	case "customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted":
+		return service.handleSubscriptionChanged(ctx, event.Raw, event.CreatedAt)
 	default:
 		slog.Debug("Ignoring unhandled Stripe webhook event", "type", event.Type)
 		return nil
@@ -154,7 +319,6 @@ func (service *PaymentService) handleCheckoutCompleted(ctx context.Context, raw 
 	if err != nil {
 		return fmt.Errorf("checkout session completed: %w", err)
 	}
-	priceID := session.Metadata[metadataPriceIDKey]
 
 	switch session.Mode {
 	case stripe.CheckoutSessionModeSubscription:
@@ -166,15 +330,15 @@ func (service *PaymentService) handleCheckoutCompleted(ctx context.Context, raw 
 			AccountID:            accountID,
 			StripeCustomerID:     session.Customer.ID,
 			StripeSubscriptionID: session.Subscription.ID,
-			PriceID:              priceID,
-			Status:               string(stripe.SubscriptionStatusActive),
+			PriceID:              subscriptionPriceID(session.Subscription, session.Metadata),
+			Status:               checkoutSubscriptionStatus(session.PaymentStatus),
 		})
 	default:
 		err = service.purchases.UpsertPurchase(ctx, accountID.String(), Purchase{
 			ID:                      service.newID(),
 			AccountID:               accountID,
 			StripeCheckoutSessionID: session.ID,
-			PriceID:                 priceID,
+			PriceID:                 session.Metadata[metadataPriceIDKey],
 			Status:                  string(session.PaymentStatus),
 		})
 	}
@@ -186,7 +350,14 @@ func (service *PaymentService) handleCheckoutCompleted(ctx context.Context, raw 
 	return nil
 }
 
-func (service *PaymentService) handleSubscriptionChanged(ctx context.Context, raw []byte) error {
+func checkoutSubscriptionStatus(payment stripe.CheckoutSessionPaymentStatus) SubscriptionStatus {
+	if payment == stripe.CheckoutSessionPaymentStatusUnpaid {
+		return SubscriptionStatusIncomplete
+	}
+	return SubscriptionStatusActive
+}
+
+func (service *PaymentService) handleSubscriptionChanged(ctx context.Context, raw []byte, eventAt time.Time) error {
 	var subscription stripe.Subscription
 	if err := json.Unmarshal(raw, &subscription); err != nil {
 		return fmt.Errorf("decode subscription: %w", err)
@@ -199,26 +370,124 @@ func (service *PaymentService) handleSubscriptionChanged(ctx context.Context, ra
 	if subscription.Customer == nil {
 		return errors.New("subscription is missing its customer")
 	}
-
-	var currentPeriodEnd *time.Time
-	if len(subscription.Items.Data) > 0 {
-		end := time.Unix(subscription.Items.Data[0].CurrentPeriodEnd, 0).UTC()
-		currentPeriodEnd = &end
-	}
+	eventAt = eventAt.UTC()
 
 	err = service.subscriptions.UpsertSubscription(ctx, accountID.String(), Subscription{
 		ID:                   service.newID(),
 		AccountID:            accountID,
 		StripeCustomerID:     subscription.Customer.ID,
 		StripeSubscriptionID: subscription.ID,
-		PriceID:              subscription.Metadata[metadataPriceIDKey],
-		Status:               string(subscription.Status),
-		CurrentPeriodEnd:     currentPeriodEnd,
+		PriceID:              subscriptionPriceID(&subscription, subscription.Metadata),
+		Status:               SubscriptionStatus(subscription.Status),
+		CurrentPeriodEnd:     subscriptionPeriodEnd(&subscription),
+		CancelAtPeriodEnd:    subscription.CancelAtPeriodEnd,
+		CancelAt:             optionalUnixTime(subscription.CancelAt),
+		EventAt:              &eventAt,
 	})
 	if err != nil {
 		return fmt.Errorf("persist subscription change: %w", err)
 	}
 	return nil
+}
+
+func pricedItem(subscription *stripe.Subscription) *stripe.SubscriptionItem {
+	if subscription.Items == nil {
+		return nil
+	}
+	for _, item := range subscription.Items.Data {
+		if item != nil && item.Price != nil && item.Price.ID != "" {
+			return item
+		}
+	}
+	return nil
+}
+
+func subscriptionPriceID(subscription *stripe.Subscription, metadata map[string]string) string {
+	if item := pricedItem(subscription); item != nil {
+		return item.Price.ID
+	}
+	return metadata[metadataPriceIDKey]
+}
+
+func subscriptionPeriodEnd(subscription *stripe.Subscription) *time.Time {
+	if subscription.Items == nil {
+		return nil
+	}
+	for _, item := range subscription.Items.Data {
+		if item != nil && item.CurrentPeriodEnd > 0 {
+			return optionalUnixTime(item.CurrentPeriodEnd)
+		}
+	}
+	return nil
+}
+
+func optionalUnixTime(seconds int64) *time.Time {
+	if seconds <= 0 {
+		return nil
+	}
+	moment := time.Unix(seconds, 0).UTC()
+	return &moment
+}
+
+func isTerminalStatus(status SubscriptionStatus) bool {
+	return slices.Contains(terminalSubscriptionStatuses, status)
+}
+
+func mergeSubscription(stored, incoming Subscription) (Subscription, bool) {
+	if !supersedes(incoming, stored) {
+		return stored, false
+	}
+	merged := stored
+	merged.Status = incoming.Status
+	merged.PriceID = cmp.Or(incoming.PriceID, stored.PriceID)
+	merged.CurrentPeriodEnd = incoming.CurrentPeriodEnd
+	merged.CancelAtPeriodEnd = incoming.CancelAtPeriodEnd
+	merged.CancelAt = incoming.CancelAt
+	merged.EventAt = incoming.EventAt
+	return merged, true
+}
+
+func supersedes(incoming, stored Subscription) bool {
+	switch {
+	case incoming.EventAt == nil:
+		return false
+	case isTerminalStatus(incoming.Status) != isTerminalStatus(stored.Status):
+		return isTerminalStatus(incoming.Status)
+	case stored.EventAt == nil:
+		return true
+	case !incoming.EventAt.Equal(*stored.EventAt):
+		return incoming.EventAt.After(*stored.EventAt)
+	default:
+		return compareSameInstant(incoming, stored) > 0
+	}
+}
+
+func compareSameInstant(a, b Subscription) int {
+	return cmp.Or(
+		cmp.Compare(statusProgress(a.Status), statusProgress(b.Status)),
+		cmp.Compare(unixOrZero(a.CurrentPeriodEnd), unixOrZero(b.CurrentPeriodEnd)),
+		cmp.Compare(renewalPreference(a), renewalPreference(b)),
+		cmp.Compare(unixOrZero(a.CancelAt), unixOrZero(b.CancelAt)),
+		cmp.Compare(a.PriceID, b.PriceID),
+	)
+}
+
+func statusProgress(status SubscriptionStatus) int {
+	return slices.Index(subscriptionStatusProgress, status)
+}
+
+func renewalPreference(subscription Subscription) int {
+	if subscription.CancelAtPeriodEnd || subscription.CancelAt != nil {
+		return 0
+	}
+	return 1
+}
+
+func unixOrZero(moment *time.Time) int64 {
+	if moment == nil {
+		return 0
+	}
+	return moment.Unix()
 }
 
 // sendConfirmationEmail emails the customer a plain confirmation once a

@@ -96,33 +96,13 @@ disposable local container and cannot inherit production credentials.
   use.
 - `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`,
   `S3_REGION` (optional, defaults to `auto`): any S3-compatible bucket
-  (Cloudflare R2, Railway, AWS). Set all four required ones to turn on
-  `POST /api/v1/uploads`; set none to leave it off. Setting only some fails
-  startup and names the missing ones. `S3_FORCE_PATH_STYLE=true` is only for
-  older Railway buckets whose Credentials tab asks for path-style URLs.
+  (Cloudflare R2, Railway, AWS) that stores article pictures and mirrored
+  listing photos. Set all four required ones to turn that on; set none to leave
+  it off. Setting only some fails startup and names the missing ones.
+  `S3_FORCE_PATH_STYLE=true` is only for older Railway buckets whose
+  Credentials tab asks for path-style URLs.
 - `PORT`: HTTP port
 
-## Uploads
-
-Files never pass through the API. A signed-in client asks
-`POST /api/v1/uploads` with `{"content_type": "image/jpeg", "size_bytes": 482113}`
-and gets back `{method, url, key, headers, expires_at}`. It then sends the file
-with that `method` to that `url`, with exactly those `headers`, within five
-minutes. The type and byte count are part of the signature, so the bucket
-rejects a different file. Keys are always `users/<account-id>/<uuid>.<ext>`,
-chosen by the server, so a client can't write into another account's folder.
-Accepted types and limits live in `internal/uploads/domain.go`: images
-(jpeg, png, webp, heic) up to 15 MB, mp4 up to 500 MB, pdf up to 25 MB.
-
-The bucket needs a CORS rule allowing `PUT` from the web origins in
-`ALLOWED_ORIGINS` with the `Content-Type` header. Native apps don't need it.
-The production bucket (`Media | realtalk`) has one allowing `PUT`/`GET`/`HEAD`
-from `https://realtalkrealestate.com`, `https://www.realtalkrealestate.com` and
-`http://localhost:5173`. Railway has no CORS screen, so changing it means an
-S3 `PutBucketCors` call with the bucket's credentials, which replaces the
-whole rule set.
-Saving the returned `key` on whatever owns the file (an avatar, a listing
-photo) is up to that feature's endpoint.
 - `ARTICLE_REVIEWERS` / `ARTICLE_EDITOR_EMAILS`: who may review and edit
   articles, by Clerk user ID or verified email. Unset = nobody.
 - `MCP_AUTHORIZATION_SERVER`, `MCP_RESOURCE_URL`, `SITE_URL`: the editor MCP

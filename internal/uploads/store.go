@@ -75,32 +75,6 @@ func newS3Client(config Config) (*s3.Client, error) {
 	}), nil
 }
 
-type S3Presigner struct {
-	bucket string
-	client *s3.PresignClient
-}
-
-func NewS3Presigner(config Config) (*S3Presigner, error) {
-	client, err := newS3Client(config)
-	if err != nil {
-		return nil, err
-	}
-	return &S3Presigner{bucket: config.Bucket, client: s3.NewPresignClient(client)}, nil
-}
-
-func (presigner *S3Presigner) PresignPut(ctx context.Context, upload ObjectUpload) (string, error) {
-	request, err := presigner.client.PresignPutObject(ctx, &s3.PutObjectInput{
-		Bucket:        aws.String(presigner.bucket),
-		Key:           aws.String(upload.Key),
-		ContentType:   aws.String(string(upload.ContentType)),
-		ContentLength: aws.Int64(upload.SizeBytes),
-	}, s3.WithPresignExpires(upload.Lifetime))
-	if err != nil {
-		return "", fmt.Errorf("presign put object: %w", err)
-	}
-	return request.URL, nil
-}
-
 type S3Store struct {
 	bucket   string
 	linkBase string

@@ -269,6 +269,22 @@ func (store *PostgresStore) CreatePriceReport(ctx context.Context, report PriceR
 	return nil
 }
 
+func (store *PostgresStore) DeletePriceReport(ctx context.Context, actor, id uuid.UUID) error {
+	var deleted int64
+	err := db.WithUserTx(ctx, store.DB, actor.String(), func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `DELETE FROM app.price_reports WHERE id = $1 AND author_id = $2`, id, actor)
+		deleted = tag.RowsAffected()
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("delete price report: %w", err)
+	}
+	if deleted == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // S H A R E D   D E A L S ------------------------- //
 
 // CreateSharedDeal inserts a deal.

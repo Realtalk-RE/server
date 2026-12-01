@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
 	"github.com/google/uuid"
@@ -124,5 +125,38 @@ func TestPortalOpensOwnCustomerAndReturnsToSettings(t *testing.T) {
 	}
 	if portal.returnURL != "https://realtalk.test/me/settings/billing" {
 		t.Fatalf("return URL = %q, want the trusted origin", portal.returnURL)
+	}
+}
+
+func planFields(t *testing.T, subscription Subscription) map[string]any {
+	t.Helper()
+	handler := billingHandler(&subscriptionReaderStub{subscription: &subscription}, &portalStub{})
+	rec := httptest.NewRecorder()
+	handler.Billing(rec, signedIn(httptest.NewRequest(http.MethodGet, "/api/v1/me/billing", nil), uuid.New()))
+	var body struct {
+		Plan map[string]any `json:"plan"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	return body.Plan
+}
+
+func TestBillingReportsAScheduledCancellation(t *testing.T) {
+	cancelAt := time.Date(2027, 1, 15, 8, 0, 0, 0, time.UTC)
+	plan := planFields(t, Subscription{Status: "active", CancelAtPeriodEnd: true, CancelAt: &cancelAt})
+
+	if plan["cancel_at_period_end"] != true || plan["cancel_at"] != "2027-01-15T08:00:00Z" {
+		t.Fatalf("plan = %v", plan)
+	}
+}
+
+func TestBillingReportsARenewingPlanWithExplicitFalseAndNull(t *testing.T) {
+	plan := planFields(t, Subscription{Status: "active"})
+
+	periodEnd, hasPeriodEnd := plan["cancel_at_period_end"]
+	cancelAt, hasCancelAt := plan["cancel_at"]
+	if !hasPeriodEnd || periodEnd != false || !hasCancelAt || cancelAt != nil {
+		t.Fatalf("plan = %v", plan)
 	}
 }

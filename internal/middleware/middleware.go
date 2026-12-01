@@ -23,10 +23,12 @@ type RateLimiterConfig struct {
 	Window            time.Duration
 }
 
-// DefaultRateLimiterConfig is a conservative default for a public API
-// surface: 60 requests per minute per client IP.
 func DefaultRateLimiterConfig() RateLimiterConfig {
 	return RateLimiterConfig{RequestsPerWindow: 60, Window: time.Minute}
+}
+
+func CachedImageRateLimiterConfig() RateLimiterConfig {
+	return RateLimiterConfig{RequestsPerWindow: 600, Window: time.Minute}
 }
 
 // rateLimiter tracks a fixed window request count per client IP. A fixed
@@ -47,30 +49,35 @@ type clientWindow struct {
 	windowEnds time.Time
 }
 
-// maxTrackedClients bounds memory use: once this many distinct client keys
-// are being tracked, expired windows are swept before adding a new one.
 const maxTrackedClients = 10_000
+
+const (
+	rateLimitedBody   = `{"error":"too many requests"}`
+	internalErrorBody = `{"error":"internal server error"}`
+)
 
 func newRateLimiter(config RateLimiterConfig, now func() time.Time) *rateLimiter {
 	return &rateLimiter{config: config, clients: make(map[string]*clientWindow), now: now}
 }
 
-// RateLimit returns middleware that limits each client IP to
-// config.RequestsPerWindow requests per config.Window, responding 429 Too
-// Many Requests once exceeded. Limiting by IP rather than by account means it
-// protects unauthenticated endpoints too, and runs before authentication.
 func RateLimit(config RateLimiterConfig) func(http.Handler) http.Handler {
 	limiter := newRateLimiter(config, time.Now)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !limiter.allow(clientIP(r)) {
 				w.Header().Set("Retry-After", strconv.Itoa(int(config.Window.Seconds())))
-				http.Error(w, "too many requests", http.StatusTooManyRequests)
+				writeJSONError(w, http.StatusTooManyRequests, rateLimitedBody)
 				return
 			}
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func writeJSONError(w http.ResponseWriter, status int, body string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write([]byte(body))
 }
 
 func (l *rateLimiter) allow(key string) bool {
@@ -153,9 +160,7 @@ func Recover(next http.Handler) http.Handler {
 					"method", r.Method,
 					"path", r.URL.Path,
 				)
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusInternalServerError)
-				_, _ = w.Write([]byte(`{"error":"internal server error"}`))
+				writeJSONError(w, http.StatusInternalServerError, internalErrorBody)
 			}
 		}()
 		next.ServeHTTP(w, r)

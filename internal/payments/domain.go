@@ -18,18 +18,63 @@ const (
 	CheckoutModeSubscription CheckoutMode = "subscription"
 )
 
-// Subscription tracks the billing state of a recurring Stripe subscription
-// for an account. PriceID is a Stripe Price ID rather than an internal tier
-// name, since the product's tiers and prices are configured in Stripe, not
-// hardcoded here.
+type SubscriptionStatus string
+
+const (
+	SubscriptionStatusActive            SubscriptionStatus = "active"
+	SubscriptionStatusTrialing          SubscriptionStatus = "trialing"
+	SubscriptionStatusPastDue           SubscriptionStatus = "past_due"
+	SubscriptionStatusUnpaid            SubscriptionStatus = "unpaid"
+	SubscriptionStatusPaused            SubscriptionStatus = "paused"
+	SubscriptionStatusIncomplete        SubscriptionStatus = "incomplete"
+	SubscriptionStatusIncompleteExpired SubscriptionStatus = "incomplete_expired"
+	SubscriptionStatusCanceled          SubscriptionStatus = "canceled"
+)
+
+var terminalSubscriptionStatuses = []SubscriptionStatus{
+	SubscriptionStatusCanceled,
+	SubscriptionStatusIncompleteExpired,
+}
+
+func grantsMembership(status SubscriptionStatus) bool {
+	switch status {
+	case SubscriptionStatusActive, SubscriptionStatusTrialing, SubscriptionStatusPastDue:
+		return true
+	}
+	return false
+}
+
+var subscriptionStatusPreference = []SubscriptionStatus{
+	SubscriptionStatusActive,
+	SubscriptionStatusTrialing,
+	SubscriptionStatusPastDue,
+	SubscriptionStatusUnpaid,
+	SubscriptionStatusPaused,
+	SubscriptionStatusIncomplete,
+}
+
+var subscriptionStatusProgress = []SubscriptionStatus{
+	SubscriptionStatusIncomplete,
+	SubscriptionStatusTrialing,
+	SubscriptionStatusActive,
+	SubscriptionStatusPastDue,
+	SubscriptionStatusPaused,
+	SubscriptionStatusUnpaid,
+	SubscriptionStatusIncompleteExpired,
+	SubscriptionStatusCanceled,
+}
+
 type Subscription struct {
 	ID                   uuid.UUID
 	AccountID            uuid.UUID
 	StripeCustomerID     string
 	StripeSubscriptionID string
 	PriceID              string
-	Status               string
+	Status               SubscriptionStatus
 	CurrentPeriodEnd     *time.Time
+	CancelAtPeriodEnd    bool
+	CancelAt             *time.Time
+	EventAt              *time.Time
 }
 
 // Purchase tracks a one-time Stripe Checkout payment for an account.
@@ -41,9 +86,28 @@ type Purchase struct {
 	Status                  string
 }
 
-// SubscriptionStore persists subscription billing state.
 type SubscriptionStore interface {
+	SubscriptionReader
+	PendingCheckoutStore
 	UpsertSubscription(ctx context.Context, actingUserID string, subscription Subscription) error
+	FindSubscription(ctx context.Context, actingUserID string, stripeSubscriptionID string) (*Subscription, error)
+}
+
+type PendingCheckout struct {
+	AccountID     uuid.UUID
+	AttemptID     uuid.UUID
+	PriceID       string
+	CustomerID    string
+	ReturnBaseURL string
+	SessionID     string
+	ExpiresAt     time.Time
+}
+
+type PendingCheckoutStore interface {
+	ReservePendingCheckout(ctx context.Context, actingUserID string, proposed PendingCheckout) (PendingCheckout, error)
+	ReplacePendingCheckout(ctx context.Context, actingUserID string, staleAttemptID uuid.UUID, next PendingCheckout) (bool, error)
+	SaveCheckoutSession(ctx context.Context, actingUserID string, accountID, attemptID uuid.UUID, sessionID string) (bool, error)
+	ReleasePendingCheckout(ctx context.Context, actingUserID string, accountID, attemptID uuid.UUID) error
 }
 
 // PurchaseStore persists one-time purchase state.
@@ -51,22 +115,41 @@ type PurchaseStore interface {
 	UpsertPurchase(ctx context.Context, actingUserID string, purchase Purchase) error
 }
 
-// CheckoutSessionCreator creates a hosted Stripe Checkout Session and
-// returns its redirect URL. returnBaseURL is the origin Stripe's success
-// and cancel (back) links send the browser to; empty means the configured
-// BASE_URL. Its Stripe-backed implementation lives in
-// store.go, named StripeCheckoutSessionCreator for symmetry with the
-// Postgres*Store naming convention.
-type CheckoutSessionCreator interface {
-	CreateCheckoutSession(ctx context.Context, accountID uuid.UUID, priceID string, mode CheckoutMode, idempotencyKey string, returnBaseURL string) (string, error)
+type CheckoutRequest struct {
+	AccountID      uuid.UUID
+	PriceID        string
+	Mode           CheckoutMode
+	CustomerID     string
+	IdempotencyKey string
+	ReturnBaseURL  string
+	ExpiresAt      time.Time
 }
 
-// WebhookEvent is the subset of a verified Stripe webhook event the service
-// needs. Verifying and parsing the raw request body into one happens at the
-// HTTP boundary (http.go), using the signature verification in store.go.
+type CheckoutSessionStatus string
+
+const (
+	CheckoutSessionOpen     CheckoutSessionStatus = "open"
+	CheckoutSessionComplete CheckoutSessionStatus = "complete"
+	CheckoutSessionExpired  CheckoutSessionStatus = "expired"
+)
+
+type CheckoutSession struct {
+	ID             string
+	URL            string
+	Status         CheckoutSessionStatus
+	SubscriptionID string
+}
+
+type CheckoutSessionCreator interface {
+	CreateCheckoutSession(ctx context.Context, request CheckoutRequest) (CheckoutSession, error)
+	FetchCheckoutSession(ctx context.Context, sessionID string) (CheckoutSession, error)
+	ExpireCheckoutSession(ctx context.Context, sessionID string) error
+}
+
 type WebhookEvent struct {
-	Type string
-	Raw  []byte
+	Type      string
+	Raw       []byte
+	CreatedAt time.Time
 }
 
 // MembershipPricing is the pair of Stripe Price IDs for a product's

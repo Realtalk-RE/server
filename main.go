@@ -234,9 +234,6 @@ func run() error {
 	api.HandleFunc("POST /api/v1/review/articles/images", articlesHandler.PictureUpload)
 	api.HandleFunc("POST /api/v1/listings", listingsHandler.Create)
 	api.HandleFunc("DELETE /api/v1/listings/{id}", listingsHandler.Delete)
-	if err := mountUploads(api); err != nil {
-		return fmt.Errorf("uploads: %w", err)
-	}
 	forumHandler.Routes(api)
 	dealPollHandler.Routes(api)
 	landlordHandler.Routes(api)
@@ -327,25 +324,6 @@ func allowedOrigins() ([]string, error) {
 		return nil, err
 	}
 	return origins, nil
-}
-
-func mountUploads(api *http.ServeMux) error {
-	config, err := uploads.ConfigFromEnv()
-	if errors.Is(err, uploads.ErrUploadsNotConfigured) {
-		slog.Info("Uploads disabled", "reason", err.Error())
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	presigner, err := uploads.NewS3Presigner(config)
-	if err != nil {
-		return err
-	}
-	handler := uploads.NewHTTPHandler(uploads.NewUploadService(presigner))
-	api.HandleFunc("POST /api/v1/uploads", handler.Create)
-	slog.Info("Uploads enabled", "bucket", config.Bucket)
-	return nil
 }
 
 func newEditorMCPRoutes(clerkConfig auth.ClerkConfig, store articles.EditorialStore, editors *articles.Editors) (map[string]http.Handler, error) {

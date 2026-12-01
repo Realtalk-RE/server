@@ -3,7 +3,6 @@ package payments
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -21,10 +20,7 @@ import (
 // Stripe's hosted customer portal to change the card, see receipts or
 // cancel. Card details and receipts never pass through this server.
 
-// SubscriptionReader reads an account's current subscription.
 type SubscriptionReader interface {
-	// CurrentSubscription returns the account's most recently updated
-	// subscription, or nil if it has never subscribed.
 	CurrentSubscription(ctx context.Context, actingUserID string, accountID uuid.UUID) (*Subscription, error)
 }
 
@@ -43,22 +39,21 @@ func (handler *HTTPHandler) EnableBilling(reader SubscriptionReader, portal Port
 	handler.prices = prices
 }
 
-// billingView is the JSON shape of GET /api/v1/me/billing. Plan is null
-// for an account that has never subscribed.
 type billingView struct {
 	Plan *planView `json:"plan"`
 }
 
 type planView struct {
-	Status           string     `json:"status"`
-	PriceID          string     `json:"price_id"`
-	UnitAmount       *int64     `json:"unit_amount"`
-	Currency         string     `json:"currency,omitempty"`
-	Interval         string     `json:"interval,omitempty"`
-	CurrentPeriodEnd *time.Time `json:"current_period_end"`
+	Status            SubscriptionStatus `json:"status"`
+	PriceID           string             `json:"price_id"`
+	UnitAmount        *int64             `json:"unit_amount"`
+	Currency          string             `json:"currency,omitempty"`
+	Interval          string             `json:"interval,omitempty"`
+	CurrentPeriodEnd  *time.Time         `json:"current_period_end"`
+	CancelAtPeriodEnd bool               `json:"cancel_at_period_end"`
+	CancelAt          *time.Time         `json:"cancel_at"`
 }
 
-// Billing handles GET /api/v1/me/billing for the authenticated account.
 func (handler *HTTPHandler) Billing(w http.ResponseWriter, r *http.Request) {
 	accountID, ok := accounts.UserID(r.Context())
 	if !ok {
@@ -80,9 +75,11 @@ func (handler *HTTPHandler) Billing(w http.ResponseWriter, r *http.Request) {
 	view := billingView{}
 	if subscription != nil {
 		plan := &planView{
-			Status:           subscription.Status,
-			PriceID:          subscription.PriceID,
-			CurrentPeriodEnd: subscription.CurrentPeriodEnd,
+			Status:            subscription.Status,
+			PriceID:           subscription.PriceID,
+			CurrentPeriodEnd:  subscription.CurrentPeriodEnd,
+			CancelAtPeriodEnd: subscription.CancelAtPeriodEnd,
+			CancelAt:          subscription.CancelAt,
 		}
 		if handler.prices != nil && subscription.PriceID != "" {
 			// The amount is shown, not charged, so a Stripe hiccup only
@@ -139,29 +136,29 @@ func (handler *HTTPHandler) CreatePortalSession(w http.ResponseWriter, r *http.R
 	_ = json.NewEncoder(w).Encode(map[string]string{"url": url})
 }
 
-// CurrentSubscription returns accountID's most recently updated
-// subscription row, read under that account's row-level security.
 func (store *PostgresSubscriptionStore) CurrentSubscription(ctx context.Context, actingUserID string, accountID uuid.UUID) (*Subscription, error) {
 	var subscription *Subscription
 	err := db.WithUserTx(ctx, store.DB, actingUserID, func(tx pgx.Tx) error {
-		var s Subscription
-		err := tx.QueryRow(
+		var err error
+		subscription, err = scanSubscription(tx.QueryRow(
 			ctx,
-			`SELECT id, account_id, stripe_customer_id, stripe_subscription_id, price_id, status, current_period_end
+			`SELECT id, account_id, stripe_customer_id, stripe_subscription_id, price_id, status, current_period_end,
+				cancel_at_period_end, cancel_at, state_event_at
 			 FROM app.subscriptions
 			 WHERE account_id = $1
-			 ORDER BY updated_at DESC
+			 ORDER BY
+				status = ANY($2::text[]),
+				array_position($3::text[], status) NULLS LAST,
+				(NOT status = ANY($2::text[])) AND (cancel_at_period_end OR cancel_at IS NOT NULL),
+				current_period_end DESC NULLS LAST,
+				state_event_at DESC NULLS LAST,
+				stripe_subscription_id DESC
 			 LIMIT 1`,
 			accountID,
-		).Scan(&s.ID, &s.AccountID, &s.StripeCustomerID, &s.StripeSubscriptionID, &s.PriceID, &s.Status, &s.CurrentPeriodEnd)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("read subscription: %w", err)
-		}
-		subscription = &s
-		return nil
+			terminalSubscriptionStatuses,
+			subscriptionStatusPreference,
+		))
+		return err
 	})
 	return subscription, err
 }
@@ -180,21 +177,12 @@ func (creator *StripeCheckoutSessionCreator) CreatePortalSession(ctx context.Con
 	return session.URL, nil
 }
 
-// SubscriptionMembership answers "is this account a paying member?" from
-// its current subscription, for the free-use meter (internal/metering).
-// Past due still counts: Stripe is retrying the card, and access shouldn't
-// flicker off while it does.
 type SubscriptionMembership struct{ Reader SubscriptionReader }
 
-// IsMember reports whether accountID has a live subscription.
 func (membership SubscriptionMembership) IsMember(ctx context.Context, accountID uuid.UUID) (bool, error) {
 	subscription, err := membership.Reader.CurrentSubscription(ctx, accountID.String(), accountID)
 	if err != nil || subscription == nil {
 		return false, err
 	}
-	switch subscription.Status {
-	case "active", "trialing", "past_due":
-		return true, nil
-	}
-	return false, nil
+	return grantsMembership(subscription.Status), nil
 }

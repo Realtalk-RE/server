@@ -103,6 +103,16 @@ func (s *memoryStore) CreatePriceReport(ctx context.Context, report PriceReport)
 	return nil
 }
 
+func (s *memoryStore) DeletePriceReport(ctx context.Context, actor, id uuid.UUID) error {
+	for i, report := range s.reports {
+		if report.ID == id && report.Author == actor {
+			s.reports = append(s.reports[:i], s.reports[i+1:]...)
+			return nil
+		}
+	}
+	return ErrNotFound
+}
+
 func (s *memoryStore) CreateSharedDeal(ctx context.Context, deal SharedDeal) error {
 	s.deals[deal.Token] = deal
 	return nil
@@ -196,7 +206,7 @@ func TestReportPriceValidation(t *testing.T) {
 	service, store, _ := newTestService()
 	ctx := context.Background()
 	actor := uuid.New()
-	if err := service.ReportPrice(ctx, actor, "85204", "plumber-visit", 189, "2026-11-02"); err != nil {
+	if _, err := service.ReportPrice(ctx, actor, "85204", "plumber-visit", 189, "2026-11-02"); err != nil {
 		t.Fatal(err)
 	}
 	if len(store.reports) != 1 || store.reports[0].Amount != 189 {
@@ -210,11 +220,11 @@ func TestReportPriceValidation(t *testing.T) {
 		{"85204", "rekey", "1", "11/02/2026"},
 	}
 	for _, c := range bad {
-		if err := service.ReportPrice(ctx, actor, c[0], c[1], 1, c[3]); !errors.Is(err, ErrInvalid) {
+		if _, err := service.ReportPrice(ctx, actor, c[0], c[1], 1, c[3]); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%v: err = %v, want ErrInvalid", c, err)
 		}
 	}
-	if err := service.ReportPrice(ctx, actor, "85204", "rekey", -1, "2026-11-02"); !errors.Is(err, ErrInvalid) {
+	if _, err := service.ReportPrice(ctx, actor, "85204", "rekey", -1, "2026-11-02"); !errors.Is(err, ErrInvalid) {
 		t.Errorf("negative amount: err = %v", err)
 	}
 }
@@ -332,5 +342,93 @@ func TestRoutes(t *testing.T) {
 	mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/v1/prices", strings.NewReader(`{}`)))
 	if response.Code != http.StatusUnauthorized {
 		t.Fatalf("signed-out report status = %d", response.Code)
+	}
+}
+
+func TestDeletePriceReportOwnerOnly(t *testing.T) {
+	service, store, _ := newTestService()
+	ctx := context.Background()
+	owner := uuid.New()
+	id, err := service.ReportPrice(ctx, owner, "85204", "plumber-visit", 189, "2026-11-02")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(store.reports) != 1 || store.reports[0].ID != id {
+		t.Fatalf("returned id %s, reports = %+v", id, store.reports)
+	}
+
+	refused := map[string]struct {
+		actor uuid.UUID
+		id    string
+	}{
+		"another member's report": {uuid.New(), id.String()},
+		"unknown report":          {owner, uuid.NewString()},
+		"malformed id":            {owner, "not-a-uuid"},
+		"empty id":                {owner, ""},
+	}
+	for name, test := range refused {
+		t.Run(name, func(t *testing.T) {
+			if err := service.DeletePriceReport(ctx, test.actor, test.id); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("err = %v, want ErrNotFound", err)
+			}
+			if len(store.reports) != 1 {
+				t.Fatalf("reports = %+v, want the report kept", store.reports)
+			}
+		})
+	}
+
+	if err := service.DeletePriceReport(ctx, owner, id.String()); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.reports) != 0 {
+		t.Fatalf("reports = %+v", store.reports)
+	}
+	if err := service.DeletePriceReport(ctx, owner, id.String()); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("second delete: err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestDeletePriceReportRoute(t *testing.T) {
+	service, store, _ := newTestService()
+	handler := NewHTTPHandler(service)
+	mux := http.NewServeMux()
+	handler.PublicRoutes(mux)
+	handler.Routes(mux)
+	owner := uuid.New()
+
+	send := func(actor uuid.UUID, method, path, body string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(method, path, strings.NewReader(body))
+		if actor != uuid.Nil {
+			request = request.WithContext(accounts.WithUserID(context.Background(), actor))
+		}
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, request)
+		return response
+	}
+
+	created := send(owner, http.MethodPost, "/api/v1/prices", `{"zip":"85204","service":"rekey","amount":90,"paid_on":"2026-11-02"}`)
+	if created.Code != http.StatusNoContent {
+		t.Fatalf("create status = %d: %s", created.Code, created.Body)
+	}
+	location := created.Header().Get("Location")
+	if location != "/api/v1/prices/reports/"+store.reports[0].ID.String() {
+		t.Fatalf("Location = %q", location)
+	}
+
+	if got := send(uuid.Nil, http.MethodDelete, location, ""); got.Code != http.StatusUnauthorized {
+		t.Fatalf("signed-out delete status = %d", got.Code)
+	}
+	other := send(uuid.New(), http.MethodDelete, location, "")
+	if other.Code != http.StatusNotFound || other.Header().Get("Content-Type") != "application/json" {
+		t.Fatalf("other member delete status = %d: %s", other.Code, other.Body)
+	}
+	if len(store.reports) != 1 {
+		t.Fatalf("reports = %+v, want the report kept", store.reports)
+	}
+	if got := send(owner, http.MethodDelete, location, ""); got.Code != http.StatusNoContent {
+		t.Fatalf("owner delete status = %d: %s", got.Code, got.Body)
+	}
+	if len(store.reports) != 0 {
+		t.Fatalf("reports = %+v", store.reports)
 	}
 }

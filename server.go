@@ -7,10 +7,13 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/middleware"
+	"github.com/BetterGuests/BetterGuests-Server/internal/uploads"
 	"github.com/go-chi/cors"
 )
 
@@ -117,16 +120,32 @@ func routes(database databasePinger, origins []string, stripeWebhook, membership
 		AllowCredentials: false,
 	})(mux)
 
-	// Order matters: Recover must be outermost so it catches a panic from
-	// any middleware below it, not just from mux. RateLimit runs before CORS
-	// so an over-limit client is rejected without doing CORS/mux work.
 	return middleware.Recover(
 		middleware.SecurityHeaders(
 			middleware.RequireHTTPS(
-				middleware.RateLimit(middleware.DefaultRateLimiterConfig())(corsHandler),
+				rateLimited(corsHandler),
 			),
 		),
 	)
+}
+
+func rateLimited(next http.Handler) http.Handler {
+	api := middleware.RateLimit(middleware.DefaultRateLimiterConfig())(next)
+	images := middleware.RateLimit(middleware.CachedImageRateLimiterConfig())(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isArticleImageRead(r) {
+			images.ServeHTTP(w, r)
+			return
+		}
+		api.ServeHTTP(w, r)
+	})
+}
+
+func isArticleImageRead(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	return strings.HasPrefix(path.Clean(r.URL.EscapedPath()), uploads.ArticleImageRoute+"/")
 }
 
 func health(w http.ResponseWriter, r *http.Request) {

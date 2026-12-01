@@ -595,3 +595,134 @@ func TestLookupReportsUnavailableWhenBothSourcesFail(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func failingRentLookup(t *testing.T) (*Service, *fakeSale, *time.Time) {
+	t.Helper()
+	sale := &fakeSale{
+		rent: 999, rentErr: errors.New("rentcast down"),
+		byAddress: map[string]Listing{"1234 E Main St, Mesa, AZ 85201": mesaLookupFixture()},
+	}
+	service := NewService(sale, &fakeStore{})
+	now := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
+	service.now = func() time.Time { return now }
+	return service, sale, &now
+}
+
+func lookupRent(t *testing.T, service *Service) int {
+	t.Helper()
+	draft, err := service.Lookup(context.Background(), "1234 E Main St, Mesa, AZ 85201")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return draft.RentEstimate
+}
+
+func TestLookupIgnoresTheAmountReturnedWithAFailedRentEstimate(t *testing.T) {
+	service, _, _ := failingRentLookup(t)
+
+	if rent := lookupRent(t, service); rent != 0 {
+		t.Fatalf("rent = %d, want 0 when the estimate failed", rent)
+	}
+}
+
+func TestLookupRetriesAFailedRentEstimateAfterRetryAfter(t *testing.T) {
+	service, sale, now := failingRentLookup(t)
+	lookupRent(t, service)
+	sale.rent, sale.rentErr = 2450, nil
+	*now = now.Add(retryAfter)
+
+	if rent := lookupRent(t, service); rent != 2450 {
+		t.Fatalf("rent = %d, want 2450 after the retry", rent)
+	}
+	if rent := lookupRent(t, service); rent != 2450 {
+		t.Fatalf("rent = %d, want the retried estimate cached", rent)
+	}
+	if sale.lookupCalls != 1 || sale.rentCalls != 2 {
+		t.Fatalf("lookups = %d rents = %d, want 1 and 2", sale.lookupCalls, sale.rentCalls)
+	}
+}
+
+func TestLookupDoesNotAskAgainForAFailedRentEstimateBeforeRetryAfter(t *testing.T) {
+	service, sale, now := failingRentLookup(t)
+	lookupRent(t, service)
+	*now = now.Add(retryAfter - time.Second)
+	lookupRent(t, service)
+
+	if sale.lookupCalls != 1 || sale.rentCalls != 1 {
+		t.Fatalf("lookups = %d rents = %d, want one each while backing off", sale.lookupCalls, sale.rentCalls)
+	}
+}
+
+func TestLookupBacksOffAgainWhenTheRentRetryAlsoFails(t *testing.T) {
+	service, sale, now := failingRentLookup(t)
+	lookupRent(t, service)
+	*now = now.Add(retryAfter)
+	lookupRent(t, service)
+	*now = now.Add(retryAfter - time.Second)
+	lookupRent(t, service)
+
+	if sale.rentCalls != 2 {
+		t.Fatalf("rents = %d, want 2", sale.rentCalls)
+	}
+	*now = now.Add(time.Second)
+	lookupRent(t, service)
+	if sale.lookupCalls != 1 || sale.rentCalls != 3 {
+		t.Fatalf("lookups = %d rents = %d, want 1 and 3", sale.lookupCalls, sale.rentCalls)
+	}
+}
+
+func TestLookupRentRetryDoesNotExtendTheCachedAddress(t *testing.T) {
+	service, sale, now := failingRentLookup(t)
+	lookupRent(t, service)
+	sale.rent, sale.rentErr = 2450, nil
+	*now = now.Add(rentTTL - time.Hour)
+	lookupRent(t, service)
+	*now = now.Add(time.Hour)
+	lookupRent(t, service)
+
+	if sale.lookupCalls != 2 {
+		t.Fatalf("lookups = %d, want the address fetched again once its own rentTTL passed", sale.lookupCalls)
+	}
+}
+
+func TestLookupCachesASuccessfulRentEstimateOfZero(t *testing.T) {
+	service, sale, now := failingRentLookup(t)
+	sale.rent, sale.rentErr = 0, nil
+	lookupRent(t, service)
+	*now = now.Add(retryAfter)
+	lookupRent(t, service)
+
+	if sale.lookupCalls != 1 || sale.rentCalls != 1 {
+		t.Fatalf("lookups = %d rents = %d, want one each", sale.lookupCalls, sale.rentCalls)
+	}
+}
+
+type overlappingRentSale struct {
+	*fakeSale
+	duringFirstEstimate func()
+}
+
+func (sale *overlappingRentSale) RentEstimate(ctx context.Context, listing Listing) (int, error) {
+	sale.rentCalls++
+	if sale.rentCalls == 1 {
+		sale.duringFirstEstimate()
+		return 0, errors.New("rentcast timed out")
+	}
+	return 2450, nil
+}
+
+func TestLookupKeepsASuccessfulRentWhenAnOverlappingEstimateFailsLater(t *testing.T) {
+	sale := &overlappingRentSale{fakeSale: &fakeSale{
+		byAddress: map[string]Listing{"1234 E Main St, Mesa, AZ 85201": mesaLookupFixture()},
+	}}
+	service := NewService(sale, &fakeStore{})
+	var overlapping int
+	sale.duringFirstEstimate = func() { overlapping = lookupRent(t, service) }
+
+	first := lookupRent(t, service)
+	later := lookupRent(t, service)
+
+	if overlapping != 2450 || first != 2450 || later != 2450 {
+		t.Fatalf("rents = %d, %d, %d, want 2450 for all", overlapping, first, later)
+	}
+}
