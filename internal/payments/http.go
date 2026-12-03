@@ -123,6 +123,10 @@ func (handler *HTTPHandler) returnOrigin(r *http.Request) string {
 	return handler.defaultOrigin
 }
 
+func (handler *HTTPHandler) ReturnOrigin(r *http.Request) string {
+	return handler.returnOrigin(r)
+}
+
 // CreateCheckoutSessionRequest is the JSON body accepted by POST
 // /api/v1/checkout-sessions.
 type CreateCheckoutSessionRequest struct {

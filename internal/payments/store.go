@@ -86,6 +86,39 @@ func (creator *StripeCheckoutSessionCreator) CreateCheckoutSession(ctx context.C
 	return toCheckoutSession(session), nil
 }
 
+func (creator *StripeCheckoutSessionCreator) StartAdTopUp(ctx context.Context, accountID uuid.UUID, amountCents int64, returnBaseURL, idempotencyKey string) (string, error) {
+	returnBase := strings.TrimRight(returnBaseURL, "/")
+	if returnBase == "" {
+		returnBase = creator.baseURL
+	}
+	params := &stripe.CheckoutSessionCreateParams{
+		Params:            stripe.Params{IdempotencyKey: stripe.String(idempotencyKey)},
+		Mode:              stripe.String(string(stripe.CheckoutSessionModePayment)),
+		ClientReferenceID: stripe.String(accountID.String()),
+		Metadata: map[string]string{
+			metadataAccountIDKey: accountID.String(),
+			metadataKindKey:      adTopUpKind,
+		},
+		SuccessURL: stripe.String(returnBase + "/ads?topup=success"),
+		CancelURL:  stripe.String(returnBase + "/ads"),
+		LineItems: []*stripe.CheckoutSessionCreateLineItemParams{{
+			Quantity: stripe.Int64(1),
+			PriceData: &stripe.CheckoutSessionCreateLineItemPriceDataParams{
+				Currency:   stripe.String(string(stripe.CurrencyUSD)),
+				UnitAmount: stripe.Int64(amountCents),
+				ProductData: &stripe.CheckoutSessionCreateLineItemPriceDataProductDataParams{
+					Name: stripe.String("RealTalk ad credit"),
+				},
+			},
+		}},
+	}
+	session, err := creator.client.V1CheckoutSessions.Create(ctx, params)
+	if err != nil {
+		return "", fmt.Errorf("create stripe ad top-up session: %w", err)
+	}
+	return session.URL, nil
+}
+
 func (creator *StripeCheckoutSessionCreator) checkoutParams(request CheckoutRequest) *stripe.CheckoutSessionCreateParams {
 	returnBase := strings.TrimRight(request.ReturnBaseURL, "/")
 	if returnBase == "" {

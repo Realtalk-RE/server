@@ -13,6 +13,7 @@ import (
 
 	"github.com/BetterGuests/BetterGuests-Server/db"
 	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
+	"github.com/BetterGuests/BetterGuests-Server/internal/ads"
 	"github.com/BetterGuests/BetterGuests-Server/internal/articles"
 	"github.com/BetterGuests/BetterGuests-Server/internal/auth"
 	"github.com/BetterGuests/BetterGuests-Server/internal/dealpolls"
@@ -31,6 +32,7 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/podcasts"
 	"github.com/BetterGuests/BetterGuests-Server/internal/portfolio"
 	"github.com/BetterGuests/BetterGuests-Server/internal/uploads"
+	"github.com/BetterGuests/BetterGuests-Server/internal/wishlist"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -107,6 +109,8 @@ func run() error {
 			YearlyPriceID:  paymentsConfig.MembershipYearlyPriceID,
 		},
 	)
+	adService := ads.NewAdService(ads.NewPostgresAdStore(pool), stripeCheckout)
+	paymentService.WithAdTopUps(adService)
 	paymentHandler := payments.NewHTTPHandler(paymentService, paymentsConfig.WebhookSecret, origins)
 	paymentHandler.EnableBilling(payments.NewPostgresSubscriptionStore(pool), stripeCheckout, stripeCheckout)
 
@@ -224,6 +228,10 @@ func run() error {
 
 	indexVoteHandler := indexvotes.NewHTTPHandler(indexvotes.NewIndexVoteService(indexvotes.NewPostgresIndexVoteStore(pool)))
 
+	wishlistHandler := wishlist.NewHTTPHandler(wishlist.NewWishlistService(wishlist.NewPostgresWishlistStore(pool)))
+
+	adHandler := ads.NewHTTPHandler(adService, editors, paymentHandler.ReturnOrigin)
+
 	api := http.NewServeMux()
 	api.HandleFunc("POST /api/v1/checkout-sessions", paymentHandler.CreateCheckoutSession)
 	api.HandleFunc("GET /api/v1/me/billing", paymentHandler.Billing)
@@ -239,9 +247,11 @@ func run() error {
 	api.HandleFunc("DELETE /api/v1/listings/{id}", listingsHandler.Delete)
 	forumHandler.Routes(api)
 	dealPollHandler.Routes(api)
+	adHandler.Routes(api)
 	indexVoteHandler.Routes(api)
 	landlordHandler.Routes(api)
 	portfolioHandler.Routes(api)
+	wishlistHandler.Routes(api)
 
 	// Forum reads are public (the feed is shown signed out, like articles)
 	// but still personalised when a session token is sent, so they sit in
@@ -273,6 +283,7 @@ func run() error {
 	// Deal polls read like the forum: public, personalised when signed in.
 	dealPollReads := http.NewServeMux()
 	dealPollHandler.PublicRoutes(dealPollReads)
+	adHandler.PublicRoutes(apiRoot)
 	apiRoot.Handle("GET /api/v1/deal-polls", authenticator.Optional(dealPollReads))
 	apiRoot.Handle("GET /api/v1/deal-polls/{id}", authenticator.Optional(dealPollReads))
 	indexVoteReads := http.NewServeMux()

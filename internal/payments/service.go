@@ -29,6 +29,11 @@ const metadataAccountIDKey = "account_id"
 const metadataPriceIDKey = "price_id"
 
 const (
+	metadataKindKey = "kind"
+	adTopUpKind     = "ad_topup"
+)
+
+const (
 	checkoutLifetime         = time.Hour
 	minimumCheckoutRemaining = 31 * time.Minute
 	checkoutKeyPrefix        = "checkout-"
@@ -43,6 +48,12 @@ type PaymentService struct {
 	newID         func() uuid.UUID
 	now           func() time.Time
 	membership    MembershipPricing
+	adTopUps      AdTopUpCreditor
+}
+
+func (service *PaymentService) WithAdTopUps(creditor AdTopUpCreditor) *PaymentService {
+	service.adTopUps = creditor
+	return service
 }
 
 func NewPaymentService(
@@ -320,6 +331,10 @@ func (service *PaymentService) handleCheckoutCompleted(ctx context.Context, raw 
 		return fmt.Errorf("checkout session completed: %w", err)
 	}
 
+	if session.Metadata[metadataKindKey] == adTopUpKind {
+		return service.creditAdTopUp(ctx, accountID, session)
+	}
+
 	switch session.Mode {
 	case stripe.CheckoutSessionModeSubscription:
 		if session.Subscription == nil || session.Customer == nil {
@@ -347,6 +362,19 @@ func (service *PaymentService) handleCheckoutCompleted(ctx context.Context, raw 
 	}
 
 	service.sendConfirmationEmail(ctx, session.CustomerDetails)
+	return nil
+}
+
+func (service *PaymentService) creditAdTopUp(ctx context.Context, accountID uuid.UUID, session stripe.CheckoutSession) error {
+	if service.adTopUps == nil {
+		return errors.New("ad top-up completed but ad credits are not configured")
+	}
+	if session.PaymentStatus != stripe.CheckoutSessionPaymentStatusPaid {
+		return nil
+	}
+	if err := service.adTopUps.CreditTopUp(ctx, accountID, session.ID, session.AmountTotal); err != nil {
+		return fmt.Errorf("credit ad top-up: %w", err)
+	}
 	return nil
 }
 

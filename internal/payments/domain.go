@@ -194,3 +194,7 @@ type PriceFetcher interface {
 type EmailSender interface {
 	SendEmail(ctx context.Context, to, subject, htmlBody string) error
 }
+
+type AdTopUpCreditor interface {
+	CreditTopUp(ctx context.Context, accountID uuid.UUID, stripeSessionID string, amountCents int64) error
+}
