@@ -19,6 +19,7 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/editormcp"
 	"github.com/BetterGuests/BetterGuests-Server/internal/forums"
 	"github.com/BetterGuests/BetterGuests-Server/internal/geo"
+	"github.com/BetterGuests/BetterGuests-Server/internal/indexvotes"
 	"github.com/BetterGuests/BetterGuests-Server/internal/landlord"
 	"github.com/BetterGuests/BetterGuests-Server/internal/listings"
 	"github.com/BetterGuests/BetterGuests-Server/internal/live"
@@ -221,6 +222,8 @@ func run() error {
 	// votes Buy / Pass / Counter and may say why.
 	dealPollHandler := dealpolls.NewHTTPHandler(dealpolls.NewService(dealpolls.NewPostgresStore(pool)))
 
+	indexVoteHandler := indexvotes.NewHTTPHandler(indexvotes.NewIndexVoteService(indexvotes.NewPostgresIndexVoteStore(pool)))
+
 	api := http.NewServeMux()
 	api.HandleFunc("POST /api/v1/checkout-sessions", paymentHandler.CreateCheckoutSession)
 	api.HandleFunc("GET /api/v1/me/billing", paymentHandler.Billing)
@@ -236,6 +239,7 @@ func run() error {
 	api.HandleFunc("DELETE /api/v1/listings/{id}", listingsHandler.Delete)
 	forumHandler.Routes(api)
 	dealPollHandler.Routes(api)
+	indexVoteHandler.Routes(api)
 	landlordHandler.Routes(api)
 	portfolioHandler.Routes(api)
 
@@ -271,6 +275,9 @@ func run() error {
 	dealPollHandler.PublicRoutes(dealPollReads)
 	apiRoot.Handle("GET /api/v1/deal-polls", authenticator.Optional(dealPollReads))
 	apiRoot.Handle("GET /api/v1/deal-polls/{id}", authenticator.Optional(dealPollReads))
+	indexVoteReads := http.NewServeMux()
+	indexVoteHandler.PublicRoutes(indexVoteReads)
+	apiRoot.Handle("GET /api/v1/index-votes", authenticator.Optional(indexVoteReads))
 	// Landlord tools read publicly; a signed-in viewer also sees their own
 	// review. A shared deal is readable by anyone holding its link.
 	landlordReads := http.NewServeMux()
