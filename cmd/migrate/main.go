@@ -132,9 +132,9 @@ func run() error {
 
 	switch command {
 	case "up":
-		return goose.UpContext(ctx, database, ".")
+		return goose.UpContext(ctx, database, ".", goose.WithAllowMissing())
 	case "up-to":
-		return goose.UpToContext(ctx, database, ".", targetVersion)
+		return goose.UpToContext(ctx, database, ".", targetVersion, goose.WithAllowMissing())
 	case "status":
 		return goose.StatusContext(ctx, database, ".")
 	case "version":
@@ -145,9 +145,6 @@ func run() error {
 		fmt.Println(version)
 		return nil
 	default:
-		// We already validated command above, so this can never actually
-		// run - it's just here so the compiler (and future readers) can
-		// see that every case is handled.
 		panic("validated command was not handled")
 	}
 }
