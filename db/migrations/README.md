@@ -6,14 +6,14 @@ Application migrations run as the migrator role (`DB_EXPECTED_MIGRATOR_ROLE`,
 objects or receive schema creation privileges.
 
 Write `__APP_ROLE__` and `__MIGRATOR_ROLE__` in migration SQL instead of a
-literal role name. `cmd/migrate` renders every embedded file through
-`migrations.Rendered` before handing it to Goose, substituting those
+literal role name. `migrate` renders every embedded file before
+applying it, substituting those
 placeholders for the configured `DB_EXPECTED_ROLE`/`DB_EXPECTED_MIGRATOR_ROLE`
 values — this is necessary because `GRANT ... TO` and `CREATE POLICY ... TO`
 can't bind a role name as a query parameter. `db/bootstrap/001_roles_and_schema.sql`
 and `db/test/001_local_roles.sql` are run through `psql` directly rather than
-Goose, so they use plain literal role names instead (an administrator or
-`cmd/dev test` supplies the actual names when invoking `psql`).
+`migrate`, so they use plain literal role names instead (an administrator or
+`cargo run -p rt-dev -- test` supplies the actual names when invoking `psql`).
 
 Every tenant-owned table migration must, before the transaction commits:
 

@@ -1,0 +1,15 @@
+[package]
+name = "rt-middleware"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum.workspace = true
+rt-core.workspace = true
+tokio.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tower.workspace = true

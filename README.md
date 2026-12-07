@@ -1,6 +1,6 @@
 # RealTalk Server
 
-Go API for RealTalk.
+Rust API for RealTalk.
 
 See `RAILWAY.md` for how this deploys: a one-shot migrate service plus a
 horizontally scaled api service, split so the api service never holds
@@ -11,34 +11,45 @@ migration credentials.
 The repository has one developer command:
 
 ```sh
-go run ./cmd/dev setup
-go run ./cmd/dev migrate
-go run ./cmd/dev migration-status
-go run ./cmd/dev test
-go run ./cmd/dev run
+cargo run -p rt-dev -- setup
+cargo run -p rt-dev -- migrate
+cargo run -p rt-dev -- migration-status
+cargo run -p rt-dev -- test
+cargo run -p rt-dev -- run
 ```
 
 `setup` creates an ignored `.env` from `.env.example` only when `.env` does
-not already exist. It never overwrites credentials. Go does not automatically
-load `.env`; `cmd/dev` exports it before running the API or migrations. Tests
-use only the disposable local database described below.
+not already exist. It never overwrites credentials. The binaries do not load
+`.env` themselves; the developer command exports it before running the API or
+migrations.
+
+Other binaries:
+
+```sh
+cargo run -p rt-server --bin articles-worker -- --dry-run
+cargo run -p rt-server --bin article-digest
+cargo run -p rt-server --bin listing-photos-backfill
+cargo run -p rt-market --bin schoolsdata
+```
 
 ## One-command tests
 
 With Docker Desktop running, execute:
 
 ```sh
-go run ./cmd/dev test
+cargo run -p rt-dev -- test
 ```
 
 This command creates a disposable PostgreSQL container, bootstraps the local
-database roles, applies all embedded Goose migrations, and runs every Go test.
-It then removes the container and its data, including after a failed test.
+database roles, applies every migration, and runs every test. It then removes
+the container and its data, including after a failed test. CI runs the same
+command.
 
 The test command never reads `.env`. It hard-overrides `DATABASE_URL`,
-`MIGRATION_DATABASE_URL`, `TEST_DATABASE_URL`, and
-`TEST_MIGRATION_DATABASE_URL` with loopback-only URLs for the container, so a
-Railway or production URL in your shell or `.env` cannot be used by tests.
+`MIGRATION_DATABASE_URL` and the `TEST_*` URLs with loopback-only URLs for the
+container, so a Railway or production URL in your shell or `.env` cannot be
+used by tests. Without those variables, `cargo test --workspace` skips the
+database tests.
 
 ## Database roles
 
@@ -54,10 +65,10 @@ connected as the configured app role.
 
 Both role names are environment variables, not literals baked into the
 database: `db/bootstrap/001_roles_and_schema.sql` creates whatever roles the
-administrator names when running it, and `cmd/migrate` renders every
-embedded migration (see `db/migrations/embed.go`'s `Rendered`) with
+administrator names when running it, and the `migrate` binary renders every
+embedded migration with
 `DB_EXPECTED_ROLE`/`DB_EXPECTED_MIGRATOR_ROLE` substituted in before handing
-it to Goose, since `GRANT ... TO` and `CREATE POLICY ... TO` can't bind a
+applying it, since `GRANT ... TO` and `CREATE POLICY ... TO` can't bind a
 role name as a query parameter. Renaming the roles later is one environment
 variable, not a grep across every migration file.
 
@@ -65,16 +76,16 @@ variable, not a grep across every migration file.
 
 `db/bootstrap/001_roles_and_schema.sql` is an administrator-only,
 once-per-database bootstrap. It is grouped with the migration files for easy
-discovery, but it is deliberately excluded from Goose because it creates the
-migrator role that must already exist before Goose can connect.
+discovery, but it is deliberately excluded from the migrations because it
+creates the migrator role that must already exist before they can run.
 
 Normal versioned migrations live in `db/migrations` and are compiled into the
 migration executable. Follow `db/migrations/README.md` for the required RLS,
 grant, constraint, and indexing pattern.
 
 The integration tests intentionally create and drop a fixture table and execute
-hostile SQL. Run them through `go run ./cmd/dev test`; its URLs are fixed to the
-disposable local container and cannot inherit production credentials.
+hostile SQL. Run them through `cargo run -p rt-dev -- test`; its URLs are fixed
+to the disposable local container and cannot inherit production credentials.
 
 ## Environment
 
@@ -85,7 +96,7 @@ disposable local container and cannot inherit production credentials.
   also read it, substituting it into every `GRANT`/`CREATE POLICY ... TO`
   statement — see "Database roles" above.
 - `DB_EXPECTED_MIGRATOR_ROLE`: the migrator role name, e.g.
-  `realtalk_migrator`. `cmd/migrate` refuses to run unless connected as this
+  `realtalk_migrator`. `migrate` refuses to run unless connected as this
   role, and substitutes it the same way `DB_EXPECTED_ROLE` is substituted.
 - `DB_APPLICATION_NAME`: shown in PostgreSQL logs/monitoring; defaults to
   `api`.
@@ -116,24 +127,24 @@ disposable local container and cannot inherit production credentials.
 
 ## Article voice
 
-`cmd/articles-worker` rewrites each feed item with Claude (the Anthropic API,
+The articles worker rewrites each feed item with Claude (the Anthropic API,
 `ANTHROPIC_API_KEY`, plus `ANTHROPIC_WORKSPACE_ID` when the key isn't scoped
 to one workspace, and optional `ANTHROPIC_MODEL`). It writes in David's
-voice: `internal/articles/david_voice.md` holds his style guide and verbatim
+voice: `crates/articles/data/david_voice.md` holds his style guide and verbatim
 passages from his book, embedded at build time and sent as a cached system
-prompt. The per-item rules in `buildRewritePrompt` keep him out of the copy
+prompt. The per-item rules in the rewrite prompt keep him out of the copy
 (byline stays "RealTalk Staff", no "I", no invented numbers). To tune the
 voice, edit `david_voice.md` directly.
 
 Every ingested article ends with a "Sources" section citing the original
-outlet, headline, date and link (`internal/articles/citation.go`). It is part
+outlet, headline, date and link (`crates/articles`). It is part
 of the stored body, so editors see it and can adjust it like any paragraph.
 
 ## Editor MCP
 
 `/mcp` is a Model Context Protocol server (streamable HTTP, stateless) that
 lets an editor's Claude read and edit articles: list, get, update, change
-status, and list or restore revisions (`internal/editormcp`).
+status, and list or restore revisions (`crates/editormcp`).
 
 - **Sign-in is Clerk OAuth.** `/.well-known/oauth-protected-resource/mcp`
   names the Clerk Frontend API (`MCP_AUTHORIZATION_SERVER`) as the
@@ -145,19 +156,19 @@ status, and list or restore revisions (`internal/editormcp`).
   the same editor check as the site's Edit button (`ARTICLE_EDITOR_EMAILS` /
   `ARTICLE_REVIEWERS`). Everyone else gets 403.
 - **Same rules as the site.** MCP edits go through
-  `articles.EditorialService`, which runs the same `CleanEdit` checks as
-  the site's edit route.
-- **Every edit is undoable.** `UpdateContent` copies the old words into
+  the articles editorial service, which runs the same checks as the site's
+  edit route.
+- **Every edit is undoable.** Saving copies the old words into
   `app.article_revisions` in the same transaction, recording who edited and
   whether it was on the site or through Claude.
 - **No new articles.** The source link, outlet and sentiment can't be
   changed, and articles can't be created, because stories come from
-  `cmd/articles-worker`.
+  the articles worker.
 
 ## Tests
 
-Go tests stay beside the packages they test using the standard `_test.go`
-naming convention. This gives tests direct package access and keeps ownership
-clear. The database suite uses two disposable accounts to test cross-account
-access, identity spoofing, SQL injection, role escalation, DDL, RLS disabling,
-truncation, migration-table access, and pooled session-state leakage.
+Unit tests stay beside the code they test, and database tests live in each
+crate's `tests/` directory. The database suite uses two disposable accounts to
+test cross-account access, identity spoofing, SQL injection, role escalation,
+DDL, RLS disabling, truncation, migration-table access, and pooled
+session-state leakage.

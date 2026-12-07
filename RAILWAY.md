@@ -19,16 +19,10 @@ credentials; the api service never does.
       └── scale by raising replica count ──┘
 ```
 
-Both services build from this same repository; only the build/start command
-and environment variables differ. Neither needs a Dockerfile — Railway's
-Nixpacks builder detects `go.mod` and builds Go binaries on its own — but
-its default build only builds the root package, so the migrate service
-needs an explicit build command pointing at `cmd/migrate` (see step 3).
-Override both the build and start command on each service rather than
-leaving the start command as `go run ...`: `go run` recompiles from source
-on every container start, which is slower and needs the Go toolchain
-present at runtime; building a binary once and running that is what you
-want in production.
+Every service builds the `Dockerfile` in this repository; only the start
+command and environment variables differ. Railway uses a root `Dockerfile`
+automatically, so no service needs a build command. The image holds the
+binaries in its working directory and starts the API by default.
 
 ## 1. Provision Postgres
 
@@ -39,8 +33,8 @@ below and in Railway's own secret storage; the application never uses it.
 ## 2. Bootstrap roles (one time, per environment)
 
 `db/bootstrap/001_roles_and_schema.sql` is deliberately **not** run by
-either service — it creates the migrator role that Goose needs to already
-exist, and it needs the admin connection to do that. Run it once, manually:
+either service — it creates the migrator role that the migrations need to
+already exist, and it needs the admin connection to do that. Run it once, manually:
 
 ```sh
 railway connect postgres
@@ -59,14 +53,18 @@ Build `DATABASE_URL` and `MIGRATION_DATABASE_URL` from those two passwords
 and Railway's Postgres host — see `db/migrations/README.md` and
 `README.md`'s "Database roles" section for what each role is allowed to do.
 Repeat this step whenever you provision a new environment (staging,
-production); it is not part of the versioned migration history, so Goose
+production); it is not part of the versioned migration history, so `migrate`
 will never run it for you.
+
+`scripts/bootstrap-railway-db.sh "<postgres service name>"` does this step with
+a logged-in, linked Railway CLI. Running it again changes nothing except that
+it rotates both passwords.
 
 ## 3. The migrate service
 
 Create a Railway service from the same repo. In its settings:
 
-- **Build command:** `go build -o migrate ./cmd/migrate`
+- **Build command:** none
 - **Start command:** `./migrate up`
 - **Restart policy:** Never. It's a one-shot job: it applies whatever
   migrations haven't run, exits 0, and Railway should leave it stopped
@@ -81,7 +79,7 @@ Create a Railway service from the same repo. In its settings:
   - `DB_EXPECTED_MIGRATOR_ROLE` — `realtalk_migrator`
 
 Redeploy this service whenever a new migration ships. Watch its deploy log
-for Goose's "no migrations to run" or the list of migrations it applied,
+for the migrations it applied, or that there were none,
 then move to step 4. Because migrations in this repo are append-only and
 additive (see `db/migrations/README.md`), the api service's currently
 running code keeps working against the new schema even before it redeploys
@@ -92,8 +90,8 @@ changes before the code that depends on them goes live.
 
 Create a second Railway service from the same repo.
 
-- **Build command:** `go build -o server .`
-- **Start command:** `./server`
+- **Build command:** none
+- **Start command:** none (the image runs `./server`)
 - **Variables** (service-scoped; notice `MIGRATION_DATABASE_URL` is absent
   — this service has no way to reach the database as the migrator role,
   by construction, not just by convention):
@@ -116,7 +114,7 @@ there's no separate load balancer resource to set up.
 
 The one thing that doesn't scale for free is the database connection pool:
 `realtalk_app` has a hard `CONNECTION LIMIT 20` set in the bootstrap SQL
-(see `db/db.go`'s `roleConnLimit`). Every replica opens its own pool of up
+(see `ROLE_CONN_LIMIT` in `crates/core/src/db.rs`). Every replica opens its own pool of up
 to `DB_MAX_CONNS` connections, so:
 
 ```
@@ -145,16 +143,18 @@ LIMIT <n>;` (bootstrap, not a migration, so it's a manual step like step 2).
   `NOBYPASSRLS`, so a backup taken as either would silently contain zero
   rows from every row-level-security-protected table.
 - **Restoring.** `scripts/restore.sh <dump-file> <admin-database-url>`
+  drops and recreates every object the backup contains, so never point it at
+  a database whose current data you need. It needs the admin connection. It
   restores a `scripts/backup.sh` dump into a target database already
   bootstrapped with the same `realtalk_app`/`realtalk_migrator` role names
   (step 1–2 above, run against the new database before restoring into it).
-  `db/restore_integration_test.go` runs both scripts end to end against the
-  disposable test database as part of `go run ./cmd/dev test` — insert a
+  `crates/core/tests/restore.rs` runs both scripts end to end against the
+  disposable test database as part of `cargo run -p rt-dev -- test` — insert a
   marker row, back up, delete the marker, restore, confirm it's back — so a
   change to either script that breaks recovery fails CI, not a real
   incident. Practice the full drill (provision a scratch Postgres on
   Railway, bootstrap it, restore the latest backup into it, smoke-test the
-  API against it) on a schedule, not only when `go run ./cmd/dev test`
+  API against it) on a schedule, not only when `cargo run -p rt-dev -- test`
   passes against the disposable container.
 - **Restricting production deploys.** Require a pull request and passing CI
   (`.github/workflows/ci.yml`) before anything merges to `main` — enable
@@ -166,8 +166,9 @@ LIMIT <n>;` (bootstrap, not a migration, so it's a manual step like step 2).
   push to main" trigger instead of handing out manual deploy access; nobody
   should need to run a production deploy from their own machine.
 - **Logging and alerts for critical failures.** Every unexpected failure
-  already logs at `slog.Error` in structured JSON (see `internal/logging`),
-  and `internal/middleware.Recover` guarantees a panic logs at `Error`
+  already logs at `error` level in structured JSON (see
+  `crates/core/src/logging.rs`), and `crates/middleware` makes a panic log at
+  `error`
   instead of just closing the connection. Point whatever log drain or
   alerting rule your hosting/observability provider offers at
   `level=error` on this service's log stream — that single rule catches
@@ -176,14 +177,14 @@ LIMIT <n>;` (bootstrap, not a migration, so it's a manual step like step 2).
 
 ## 7. The articles-worker service (cron)
 
-A third, optional Railway service runs `cmd/articles-worker`: it fetches the
+A third, optional Railway service runs the articles worker: it fetches the
 feeds in `ARTICLE_FEED_URLS`, rewrites any new items into RealTalk's own
 voice via Claude, and stores them as `published`. It's a one-shot
 command, the same shape as the migrate service, not a long-running process
 - schedule it on a Railway cron trigger (e.g. hourly) the same way step 6
 already recommends a cron service for `scripts/backup.sh`.
 
-- **Build command:** `go build -o articles-worker ./cmd/articles-worker`
+- **Build command:** none
 - **Start command:** `./articles-worker`
 - **Restart policy:** Never - it exits 0 when done; the cron trigger is what
   re-runs it, not a restart loop.
@@ -196,7 +197,7 @@ already recommends a cron service for `scripts/backup.sh`.
     rewrite step; `ANTHROPIC_WORKSPACE_ID` too if the key isn't scoped to a
     workspace (the API rejects every request without it)
   - `ARTICLE_FEED_URLS` — optional extra RSS/Atom feed URLs; the main list
-    is `internal/articles/sources.json`
+    is `crates/articles/data/sources.json`
   - `X_BEARER_TOKEN` — X API token (paid tier) for the X list sources;
     without it they're skipped
   - `ARTICLE_MAX_PER_RUN` (default 30), `ARTICLE_MAX_AGE_HOURS` (default 72)
@@ -204,7 +205,7 @@ already recommends a cron service for `scripts/backup.sh`.
 Each run fetches every source, cleans links, drops ads/gossip/filings,
 off-topic items from broad sources and items older than the max age, keeps
 one report per story, then rewrites the newest up to the per-run cap. Run
-`go run ./cmd/articles-worker --dry-run` to see what it would rewrite without
+`cargo run -p rt-server --bin articles-worker -- --dry-run` to see what it would rewrite without
 touching the database or calling Claude.
 
 New articles land as `published` and show in `GET /api/v1/articles` right
@@ -216,9 +217,31 @@ the web app's `/review` page.
 A bad deploy of the api service is a normal Railway rollback — redeploy the
 previous build. A bad migration is not: per `db/migrations/README.md`,
 migrations are append-only, so the fix is always a new forward migration,
-never editing or re-running an old one. `cmd/migrate` only exposes
+never editing or re-running an old one. `migrate` only exposes
 `up`/`status`/`version` — there is no `down` command to run against
 Railway. Each migration's `-- +goose Down` block exists for local
 development only; in an emergency, write and test the compensating forward
-migration against the disposable test database (`go run ./cmd/dev test`),
+migration against the disposable test database (`cargo run -p rt-dev -- test`),
 then ship it through the migrate service like any other change.
+
+## 9. First deploy of the Rust server
+
+The Rust server replaced a Go one. Every service deploys on a push to `main`,
+so that push puts it live. Do these first:
+
+1. Get CI passing, including the database tests, on a branch with a pull
+   request.
+2. Deploy that branch to a staging environment with its own database.
+3. Run a Stripe test-mode checkout and webhook.
+4. Sign in with Clerk, then post, react and upload from the web app.
+5. Connect claude.ai to the editor MCP and edit an article.
+6. Clear the old `go build` command from the migrate and articles-worker
+   services.
+
+Rolling back is redeploying the previous Railway deployment. The schema and
+the migration table did not change.
+
+Behaviour that differs from the Go server: JSON request field names are
+case-sensitive; `<`, `>` and `&` are not `\u`-escaped; some 404 and 405
+responses differ; request timeouts differ and a slow response returns 503;
+the editor MCP has no localhost `Host` check; dates for display use UTC.

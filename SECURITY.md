@@ -23,7 +23,7 @@
 - [x] Test RLS policies and database permissions
 - [x] Monitor slow queries and connection usage
 
-## Go API Security
+## Rust API Security
 
 - [x] Enforce HTTPS for all production requests
 - [x] Implement secure user authentication
@@ -43,8 +43,8 @@
 - [x] Store production secrets in Railway environment variables
 - [x] Protect Railway and GitHub accounts with MFA
 - [x] Restrict production deployment permissions
-- [x] Keep Go dependencies updated
-- [x] Run go vet and govulncheck
+- [x] Keep Rust dependencies updated
+- [x] Run clippy and cargo audit
 - [x] Write tests for unauthorized and forbidden requests
 - [x] Test invalid inputs and oversized requests
 - [x] Configure health checks and service monitoring
@@ -86,26 +86,22 @@ equally deep. A few are worth reading before you trust them blindly:
   cookies and access tokens**: checked as *not applicable*, not as
   implemented. This API never sets a cookie — authentication is a Clerk
   bearer token the client must explicitly attach to every request (see
-  `internal/auth`) — so there is no ambient credential for a CSRF attack to
+  `crates/auth`) — so there is no ambient credential for a CSRF attack to
   ride on, and no session cookie to secure. If a cookie-based flow is ever
   added, these two need real implementations, not this note.
 - **Use API keys or service credentials for trusted integrations**: Stripe
   is the one trusted server-to-server integration this API has, and it
   authenticates to us via the `Stripe-Signature` webhook header, verified in
-  `internal/payments/http.go`. There is no separate generic API-key system
+  `crates/payments`. There is no separate generic API-key system
   for first-party service-to-service calls; add one if a second
   integration needs it.
 - **Prevent overlapping property bookings** / **Test concurrent booking
-  attempts**: left unchecked — this is a blank-template checkout of the
-  server architecture with no business domains added yet (`internal/`
-  currently holds only `accounts`, `auth`, `logging`, `middleware`,
-  `notifications`, and `payments`). There is no booking concept to prevent
-  overlaps on. When a domain with this kind of "must hold across concurrent
-  requests" invariant gets added, enforce it with a database constraint
-  (an `EXCLUDE USING gist` for a date-range-overlap rule, a `UNIQUE`
-  constraint for a one-per-something rule), not a Go-level
-  check-then-write — a read in application code, however careful, cannot
-  see another transaction's uncommitted write. See AGENTS.md "Database".
+  attempts**: left unchecked, because there is no booking concept. When a
+  domain with this kind of "must hold across concurrent requests" invariant
+  gets added, enforce it with a database constraint (an `EXCLUDE USING gist`
+  for a date-range-overlap rule, a `UNIQUE` constraint for a
+  one-per-something rule), not a check-then-write in the server. See AGENTS.md
+  "Database".
 - **Role-based or permission-based authorization**: there is no `role`
   column or RBAC flag yet, and no domain exists yet whose authorization
   needs to be anything more than "is this the authenticated account's own
@@ -119,20 +115,17 @@ equally deep. A few are worth reading before you trust them blindly:
   local revocation check (e.g. a `revoked_at` on `app.accounts` checked on
   every request), so a revoked-at-Clerk session is only rejected once its
   JWT naturally expires rather than immediately. Close this by adding that
-  column and checking it in `auth.AuthService.Authenticate`.
+  column and checking it in `AuthService` in `crates/auth`.
 - **Restrict production deployment permissions**: `.github/workflows/ci.yml`
   gates merges on tests passing, but GitHub branch protection on `main`
   (required reviews/status checks) can't be configured until this repo has
   its first commit and a `main` branch — do that once you push, then see
   `RAILWAY.md` §6.
 - **Configure automated database backups**: `scripts/backup.sh` exists and
-  `db/restore_integration_test.go` proves the backup/restore round trip
+  `crates/core/tests/restore.rs` checks the backup/restore round trip
   works, but nothing runs `backup.sh` on a schedule yet — wire that into a
   Railway cron service (or your CI scheduler) per `RAILWAY.md` §6.
-- Everything in this file was last verified by `gofmt -l .`, `go build
-  ./...`, and `go vet ./...` passing, plus the full non-integration test
-  suite (`go test ./...`). The Docker-dependent integration suite (`go run
-  ./cmd/dev test`, which includes the backup/restore drill) was **not** run
-  in this pass — Docker wasn't available in the environment this work was
-  done in. Run it yourself before deploying anything that touched `db/` or
-  the scripts above.
+- The Rust server has passed formatting, clippy and the tests that need no
+  database. The database tests, including the backup/restore drill, have
+  **not** been run against it. Run `cargo run -p rt-dev -- test`, or let CI,
+  before deploying.

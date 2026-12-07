@@ -1,0 +1,212 @@
+use chrono::{DateTime, TimeDelta, Utc};
+use rt_core::web::serialize_time;
+use serde::{Serialize, Serializer};
+use uuid::Uuid;
+
+use crate::domain::{Embed, Poll, Post, Profile, PublicProfile};
+
+#[derive(Serialize)]
+pub(crate) struct ProfileView {
+    handle: String,
+    avatar_url: String,
+    display_name: String,
+    bio: String,
+    location: String,
+    banner_url: String,
+}
+
+fn banner_url(handle: &str, version: i64) -> String {
+    if version == 0 {
+        return String::new();
+    }
+    format!("/api/v1/profiles/{handle}/banner?v={version}")
+}
+
+impl From<Profile> for ProfileView {
+    fn from(profile: Profile) -> Self {
+        Self {
+            banner_url: banner_url(&profile.handle, profile.banner_version),
+            handle: profile.handle,
+            avatar_url: profile.avatar_url,
+            display_name: profile.display_name,
+            bio: profile.bio,
+            location: profile.location,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct PublicProfileView {
+    handle: String,
+    avatar_url: String,
+    display_name: String,
+    bio: String,
+    location: String,
+    #[serde(serialize_with = "serialize_time")]
+    joined_at: DateTime<Utc>,
+    posts: i64,
+    banner_url: String,
+}
+
+impl From<PublicProfile> for PublicProfileView {
+    fn from(profile: PublicProfile) -> Self {
+        Self {
+            banner_url: banner_url(&profile.handle, profile.banner_version),
+            handle: profile.handle,
+            avatar_url: profile.avatar_url,
+            display_name: profile.display_name,
+            bio: profile.bio,
+            location: profile.location,
+            joined_at: profile.joined_at,
+            posts: profile.posts,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct ReactionsView {
+    like: i64,
+    bull: i64,
+    bear: i64,
+}
+
+#[derive(Serialize)]
+struct PollOptionView {
+    id: String,
+    label: String,
+    votes: i64,
+}
+
+#[derive(Serialize)]
+pub(crate) struct PollView {
+    id: String,
+    #[serde(serialize_with = "serialize_time")]
+    ends_at: DateTime<Utc>,
+    pub(crate) closed: bool,
+    #[serde(serialize_with = "empty_as_null")]
+    options: Vec<PollOptionView>,
+    pub(crate) my_vote: String,
+}
+
+fn empty_as_null<S: Serializer>(
+    options: &[PollOptionView],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    (!options.is_empty())
+        .then_some(options)
+        .serialize(serializer)
+}
+
+#[derive(Serialize)]
+pub(crate) struct PostView {
+    id: String,
+    parent_id: String,
+    article_id: String,
+    episode_id: String,
+    handle: String,
+    avatar_url: String,
+    category: String,
+    city_label: String,
+    sentiment: String,
+    body: String,
+    embed: Option<Embed>,
+    #[serde(serialize_with = "serialize_time")]
+    created_at: DateTime<Utc>,
+    edited: bool,
+    reactions: ReactionsView,
+    replies: i64,
+    reposts: i64,
+    shares: i64,
+    views: i64,
+    my_reaction: String,
+    reposted: bool,
+    mine: bool,
+    poll: Option<PollView>,
+}
+
+fn id_text(id: Option<Uuid>) -> String {
+    id.filter(|id| !id.is_nil())
+        .map(|id| id.to_string())
+        .unwrap_or_default()
+}
+
+pub(crate) fn post_view(post: Post, viewer: Option<Uuid>, now: DateTime<Utc>) -> PostView {
+    PostView {
+        id: post.id.to_string(),
+        parent_id: id_text(post.parent_id),
+        article_id: id_text(post.article_id),
+        episode_id: post.episode_id,
+        handle: post.handle,
+        avatar_url: post.avatar_url,
+        category: post.category,
+        city_label: post.city_label,
+        sentiment: post.sentiment,
+        body: post.body,
+        embed: post.embed,
+        created_at: post.created_at,
+        edited: post.updated_at - post.created_at > TimeDelta::seconds(1),
+        reactions: ReactionsView {
+            like: post.reactions.like,
+            bull: post.reactions.bull,
+            bear: post.reactions.bear,
+        },
+        replies: post.replies,
+        reposts: post.reposts,
+        shares: post.shares,
+        views: post.views,
+        my_reaction: post.my_reaction,
+        reposted: post.reposted,
+        mine: viewer == Some(post.author_id),
+        poll: post.poll.map(|poll| poll_view(poll, now)),
+    }
+}
+
+pub(crate) fn poll_view(poll: Poll, now: DateTime<Utc>) -> PollView {
+    PollView {
+        id: poll.id.to_string(),
+        ends_at: poll.ends_at,
+        closed: now >= poll.ends_at,
+        options: poll
+            .options
+            .into_iter()
+            .map(|option| PollOptionView {
+                id: option.id.to_string(),
+                label: option.label,
+                votes: option.votes,
+            })
+            .collect(),
+        my_vote: id_text(poll.my_vote),
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct PostBody {
+    pub(crate) post: PostView,
+}
+
+#[derive(Serialize)]
+pub(crate) struct PostsBody {
+    pub(crate) posts: Vec<PostView>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct RepliesBody {
+    pub(crate) replies: Vec<PostView>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct PagedRepliesBody {
+    pub(crate) has_more: bool,
+    pub(crate) replies: Vec<PostView>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct ProfileBody {
+    pub(crate) profile: ProfileView,
+}
+
+#[derive(Serialize)]
+pub(crate) struct PublicProfileBody {
+    pub(crate) posts: Vec<PostView>,
+    pub(crate) profile: PublicProfileView,
+}

@@ -1,0 +1,46 @@
+Rewrite the news item below as a short RealTalk news brief, written the way
+David would write it (see the style guide and examples). It is published
+under the byline "RealTalk Staff", not David's name, so it must read as
+David's writing without David appearing in it:
+- No "I", "my", or "in my experience", and never mention David or his book.
+- No personal stories, made-up investors, or alliterative characters.
+- No hypothetical numbers or worked math. Any paragraph containing a number
+  the source doesn't contain is deleted before publishing.
+- Credit facts and opinions to the source outlet or the people it names
+  ("according to...", "said...").
+
+What makes it David: plain, confident sentences of about 15 to 25 words with
+a few short punchy ones mixed in, no undefined jargon, one of his everyday
+comparisons where it fits, and his judgement. Look at the news from the side
+of a buy-and-hold landlord who buys under market value, rehabs, rents and
+refinances. If the news cuts against his beliefs (deals that don't pencil,
+risk pushed onto someone else), say so plainly and fairly.
+
+Rewrite the source as a genuinely new piece of writing - do not closely
+paraphrase or lift its sentence structure. Do not invent facts that aren't
+in the source.
+
+Source outlet: %s
+Source title: %s
+Source summary: %s
+
+Classify it into exactly one of these topics: %s.
+Judge its sentiment for real estate investors/landlords: "up" if it's good
+news for them, "down" if it's bad news, or "" if neutral/mixed. Give a short
+sentiment_label (two or three words, e.g. "Bullish for hosts" or "New
+restriction").
+
+Respond with ONLY a single JSON object, no markdown fences, no commentary,
+in exactly this shape:
+{"topic": "...", "headline": "...", "dek": "...", "sentiment": "...", "sentiment_label": "...", "sections": [{"heading": "...", "paragraphs": ["..."]}]}
+
+headline: a short, specific headline in RealTalk's voice (under 90 characters).
+dek: one or two sentences expanding on the headline.
+sections: the story body, 150 to 350 words in all. The first section has an
+empty heading and one or two paragraphs saying what happened, using only
+facts from the source. Then one or two sections with a short plain heading
+(two to five words, e.g. "What it means for landlords") on why it matters to
+buy-and-hold investors. Those may reason about the source's facts but must
+not add numbers, names, dates or quotes the source doesn't contain. If the
+source is too thin for that, write just the first section. No hype, and no
+advice to buy or sell a specific property, stock, or market.

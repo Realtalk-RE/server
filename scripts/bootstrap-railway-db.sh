@@ -1,23 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Bootstraps a fresh Railway Postgres service: creates the realtalk_migrator/
-# realtalk_app roles, the app schema, and the locked-down default privileges
-# db/bootstrap/001_roles_and_schema.sql defines — the one-time setup every new
-# Railway Postgres needs before `go run ./cmd/dev migrate` can run against it.
-#
-# Usage (from apps/server):
-#   ./scripts/bootstrap-railway-db.sh "Postgres | realtalk"
-#
-# Requires the Railway CLI, already logged in and linked to the right project
-# (`railway link`). Piping the SQL in as a file (rather than pasting it
-# interactively into `railway connect`) avoids a pasted multi-line DO block
-# getting mangled by the terminal.
-#
-# Safe to re-run: the underlying SQL guards every CREATE with IF NOT EXISTS,
-# so running this again against an already-bootstrapped database is a no-op
-# except for rotating both passwords.
-
 if [ $# -ne 1 ]; then
 	echo "usage: $0 <railway-postgres-service-name>" >&2
 	exit 1
@@ -62,5 +45,5 @@ terminal) with:
 
 Then apply the schema migrations with:
 
-  go run ./cmd/dev migrate
+  cargo run -p rt-dev -- migrate
 SUMMARY

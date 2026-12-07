@@ -1,9 +1,5 @@
 name: CI
 
-# Runs on every push and pull request against main so a broken build or a
-# failing test can never reach the branch that deploy.yml (or a manual
-# Railway deploy) builds from. See SECURITY.md: "Run automated tests before
-# deployment".
 on:
   push:
     branches: [main]
@@ -19,34 +15,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
+      - name: Install toolchain
+        run: rustup toolchain install 1.94 --profile minimal --component clippy,rustfmt && rustup default 1.94
 
       - name: Check formatting
+        run: cargo fmt --all --check
+
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Audit dependencies
         run: |
-          unformatted="$(gofmt -l .)"
-          if [ -n "$unformatted" ]; then
-            echo "gofmt found unformatted files:"
-            echo "$unformatted"
-            exit 1
-          fi
+          cargo install cargo-audit --locked
+          cargo audit
 
-      - name: Vet
-        run: go vet ./...
+      - name: Run tests with a disposable database
+        run: cargo run --locked -p rt-dev -- test
 
-      - name: Build
-        run: go build ./...
-
-      - name: govulncheck
-        run: |
-          go install golang.org/x/vuln/cmd/govulncheck@latest
-          govulncheck ./...
-
-      # cmd/dev test starts its own disposable PostgreSQL via Docker Compose
-      # (ubuntu-latest ships Docker), applies every migration to it, and runs
-      # the full suite — unit and integration — against it, then tears it
-      # down. This is the same command a contributor runs locally; CI runs
-      # nothing bespoke.
-      - name: Run full test suite (unit + integration)
-        run: go run ./cmd/dev test
+      - name: Build the deployed image
+        run: docker build --tag server .
