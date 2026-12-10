@@ -95,6 +95,7 @@ const OPEN: &[(&str, &str)] = &[
     ("GET", "/api/v1/articles"),
     ("GET", "/api/v1/articles/{x}"),
     ("GET", "/api/v1/geo/reverse"),
+    ("GET", "/api/v1/guides/{x}/link"),
     ("GET", "/api/v1/listings"),
     ("GET", "/api/v1/listings/{x}"),
     ("GET", "/api/v1/live"),

@@ -56,6 +56,7 @@ pub fn build(pool: PgPool, auth: Arc<AuthService>, clerk: &ClerkConfig) -> anyho
     let values = mount_market(&mut groups, &mut background)?;
     mount_property(&mut groups, &pool, &articles, values)?;
     mount_media(&mut groups, &pool)?;
+    mount_guides(&mut groups).context("guide downloads")?;
 
     if let Some(editor) = editor_mcp(clerk, &articles).context("editor mcp")? {
         groups.open = groups.open.merge(editor);
@@ -347,6 +348,24 @@ fn mount_media(groups: &mut RouteGroups, pool: &PgPool) -> anyhow::Result<()> {
         &mut groups.open,
         rt_podcasts::public_routes(Arc::new(rt_podcasts::HttpHandler::new(podcasts))),
     );
+    Ok(())
+}
+
+fn mount_guides(groups: &mut RouteGroups) -> anyhow::Result<()> {
+    let signer = match rt_guides::Config::from_env() {
+        Ok(config) => {
+            Some(Arc::new(rt_guides::S3LinkSigner::new(&config)) as Arc<dyn rt_guides::LinkSigner>)
+        }
+        Err(rt_guides::Error::NotConfigured) => {
+            tracing::info!("Guide downloads disabled");
+            None
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let handler = Arc::new(rt_guides::HttpHandler::new(Arc::new(
+        rt_guides::GuideService::new(signer),
+    )));
+    add(&mut groups.open, rt_guides::public_routes(handler));
     Ok(())
 }
 

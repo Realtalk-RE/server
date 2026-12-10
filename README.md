@@ -112,6 +112,11 @@ to the disposable local container and cannot inherit production credentials.
   it off. Setting only some fails startup and names the missing ones.
   `S3_FORCE_PATH_STYLE=true` is only for older Railway buckets whose
   Credentials tab asks for path-style URLs.
+- `GUIDES_S3_ENDPOINT`, `GUIDES_S3_BUCKET`, `GUIDES_S3_ACCESS_KEY_ID`,
+  `GUIDES_S3_SECRET_ACCESS_KEY`, `GUIDES_S3_REGION` (optional, defaults to
+  `auto`): the private bucket holding the free guide PDFs.
+  `GET /api/v1/guides/{id}/link` returns a five-minute signed download link.
+  Set the four required ones to turn it on; set none and the route answers 503.
 - `PORT`: HTTP port
 
 - `ARTICLE_REVIEWERS` / `ARTICLE_EDITOR_EMAILS`: who may review and edit

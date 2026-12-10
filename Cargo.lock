@@ -2709,6 +2709,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "rt-guides"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "aws-sdk-s3",
+ "axum",
+ "rt-core",
+ "serde",
+ "thiserror",
+ "tokio",
+ "tower",
+ "tracing",
+]
+
+[[package]]
 name = "rt-indexvotes"
 version = "0.1.0"
 dependencies = [
@@ -2964,6 +2980,7 @@ dependencies = [
  "rt-editormcp",
  "rt-forums",
  "rt-geo",
+ "rt-guides",
  "rt-indexvotes",
  "rt-landlord",
  "rt-listings",

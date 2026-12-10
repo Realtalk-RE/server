@@ -24,6 +24,7 @@ rt-dealpolls.workspace = true
 rt-editormcp.workspace = true
 rt-forums.workspace = true
 rt-geo.workspace = true
+rt-guides.workspace = true
 rt-indexvotes.workspace = true
 rt-landlord.workspace = true
 rt-listings.workspace = true

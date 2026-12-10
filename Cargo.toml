@@ -52,6 +52,7 @@ rt-notifications = { path = "crates/notifications" }
 rt-metering = { path = "crates/metering" }
 rt-listings = { path = "crates/listings" }
 rt-geo = { path = "crates/geo" }
+rt-guides = { path = "crates/guides" }
 rt-market = { path = "crates/market" }
 rt-portfolio = { path = "crates/portfolio" }
 rt-dealpolls = { path = "crates/dealpolls" }
