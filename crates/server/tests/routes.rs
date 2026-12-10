@@ -28,6 +28,7 @@ const REQUIRED: &[(&str, &str)] = &[
     ("PUT", "/api/v1/index-votes/{x}"),
     ("POST", "/api/v1/listings"),
     ("GET", "/api/v1/listings/lookup"),
+    ("POST", "/api/v1/listings/photos"),
     ("DELETE", "/api/v1/listings/{x}"),
     ("POST", "/api/v1/managers"),
     ("DELETE", "/api/v1/managers/{x}/review"),

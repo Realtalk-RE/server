@@ -9,7 +9,9 @@ use crate::application::ports::{
     Geocoder, ImageFinder, MemberStore, PhotoMirror, Photos, SaleSource,
 };
 use crate::application::service::Clock;
-use crate::domain::{Listing, ListingError, ListingRecord, Market, NewListing, Place, Source};
+use crate::domain::{
+    Listing, ListingError, ListingRecord, Market, NewListing, Place, Source, invalid,
+};
 
 pub fn time(value: &str) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(value).unwrap().to_utc()
@@ -156,6 +158,7 @@ impl MemberStore for FakeStore {
             market: record.listing.market.clone(),
             title: record.listing.title.clone(),
             image_url: record.listing.image_url.clone(),
+            photo_urls: record.listing.photo_urls.clone(),
             ..Listing::default()
         });
         Ok(())
@@ -204,6 +207,13 @@ impl Photos for FakeImages {
 impl PhotoMirror for FakeImages {
     async fn mirror_listing_photo(&self, source_url: &str) -> anyhow::Result<String> {
         self.answer(source_url)
+    }
+
+    async fn store_listing_photo(&self, body: Vec<u8>) -> Result<String, ListingError> {
+        if body.is_empty() {
+            return Err(invalid("the photo could not be decoded"));
+        }
+        self.answer("upload").map_err(ListingError::from)
     }
 }
 

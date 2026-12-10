@@ -36,6 +36,7 @@ pub trait ImageFinder: Send + Sync {
 #[async_trait]
 pub trait PhotoMirror: Send + Sync {
     async fn mirror_listing_photo(&self, source_url: &str) -> anyhow::Result<String>;
+    async fn store_listing_photo(&self, body: Vec<u8>) -> Result<String, ListingError>;
 }
 
 #[async_trait]
@@ -50,4 +51,5 @@ pub trait UseCases: Send + Sync {
     async fn create(&self, actor: Uuid, input: NewListing) -> Result<Listing, ListingError>;
     async fn delete(&self, actor: Uuid, id: &str) -> Result<(), ListingError>;
     async fn lookup(&self, query: &str) -> Result<PropertyDraft, ListingError>;
+    async fn upload_photo(&self, body: Vec<u8>) -> Result<String, ListingError>;
 }

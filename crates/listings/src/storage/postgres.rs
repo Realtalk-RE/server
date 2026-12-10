@@ -17,7 +17,8 @@ macro_rules! listing_columns {
 	       l.latitude, l.longitude, l.price, l.original_price, l.bedrooms,
 	       l.bathrooms::float8, l.square_feet, l.property_type, l.units,
 	       l.rent_estimate, l.listing_url, l.image_url, l.created_at,
-	       pr.handle, pr.avatar_url, pr.verified, pr.created_at
+	       pr.handle, pr.avatar_url, pr.verified, pr.created_at,
+	       l.photo_urls
 	FROM app.listings l
 	JOIN app.profiles pr ON pr.id = l.author_id"
     };
@@ -81,8 +82,8 @@ impl PostgresMemberStore {
 			INSERT INTO app.listings (
 			    id, author_id, market, title, address, city, state, zip_code,
 			    latitude, longitude, price, original_price, bedrooms, bathrooms,
-			    square_feet, property_type, units, rent_estimate, listing_url, image_url, created_at
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)",
+			    square_feet, property_type, units, rent_estimate, listing_url, image_url, photo_urls, created_at
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)",
         )
         .bind(record.id)
         .bind(record.author_id)
@@ -104,6 +105,7 @@ impl PostgresMemberStore {
         .bind(int4(listing.rent_estimate)?)
         .bind(&listing.listing_url)
         .bind(&listing.image_url)
+        .bind(&listing.photo_urls)
         .bind(record.created_at)
         .execute(&mut *tx)
         .await?;
@@ -156,6 +158,7 @@ fn scan_listing(row: &PgRow) -> Result<Listing, sqlx::Error> {
         listing_url: row.try_get(17)?,
         image_url: row.try_get(18)?,
         listed_at: Some(row.try_get(19)?),
+        photo_urls: row.try_get(24)?,
         ..Listing::default()
     };
     listing.listing_site = site_name(&listing.listing_url);

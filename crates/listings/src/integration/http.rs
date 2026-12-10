@@ -16,7 +16,8 @@ use crate::application::service::Clock;
 use crate::domain::bbox::{filter_by_box, parse_bounding_box};
 use crate::domain::{Listing, ListingError, MAX_LIMIT, NewListing, PropertyDraft, parse_code};
 
-const MAX_REQUEST_BYTES: usize = 16 << 10;
+const MAX_REQUEST_BYTES: usize = 32 << 10;
+const MAX_PHOTO_BYTES: usize = 10 << 20;
 const PUBLIC_CACHE: &str = "public, max-age=300";
 
 pub struct HttpHandler {
@@ -48,6 +49,7 @@ pub fn public_routes(handler: Arc<HttpHandler>) -> Router {
 pub fn routes(handler: Arc<HttpHandler>) -> Router {
     Router::new()
         .route("/api/v1/listings/lookup", get(lookup))
+        .route("/api/v1/listings/photos", post(upload_photo))
         .route("/api/v1/listings", post(create))
         .route("/api/v1/listings/{id}", delete(remove))
         .with_state(handler)
@@ -101,6 +103,7 @@ struct ListingView {
     listing_url: String,
     listing_site: String,
     image_url: String,
+    photo_urls: Vec<String>,
     posted_by: PosterView,
 }
 
@@ -159,6 +162,11 @@ struct ListingBody {
 }
 
 #[derive(Serialize)]
+struct PhotoBody {
+    url: String,
+}
+
+#[derive(Serialize)]
 struct PropertyBody {
     property: PropertyDraftView,
 }
@@ -202,6 +210,8 @@ struct CreateListingRequest {
     listing_url: String,
     #[serde(deserialize_with = "null_as_default")]
     image_url: String,
+    #[serde(deserialize_with = "null_as_default")]
+    photo_urls: Vec<String>,
 }
 
 impl From<CreateListingRequest> for NewListing {
@@ -225,6 +235,7 @@ impl From<CreateListingRequest> for NewListing {
             rent_estimate: request.rent_estimate,
             listing_url: request.listing_url,
             image_url: request.image_url,
+            photo_urls: request.photo_urls,
         }
     }
 }
@@ -259,7 +270,13 @@ fn format_seconds(time: DateTime<Utc>) -> String {
 }
 
 fn listing_view(listing: Listing, now: DateTime<Utc>) -> ListingView {
+    let photo_urls = if listing.photo_urls.is_empty() && !listing.image_url.is_empty() {
+        vec![listing.image_url.clone()]
+    } else {
+        listing.photo_urls.clone()
+    };
     ListingView {
+        photo_urls,
         days_listed: listing.days_listed(now),
         listed_at: listing.listed_at.map(format_seconds).unwrap_or_default(),
         id: listing.id,
@@ -356,7 +373,9 @@ fn listing_error(action: &str, error: ListingError) -> Response {
         ListingError::Invalid(_) => StatusCode::BAD_REQUEST,
         ListingError::NotFound => return web::error(StatusCode::NOT_FOUND, "not found"),
         ListingError::ProfileMissing => StatusCode::CONFLICT,
-        ListingError::LookupUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+        ListingError::LookupUnavailable | ListingError::PhotosUnavailable => {
+            StatusCode::SERVICE_UNAVAILABLE
+        }
         ListingError::UnknownMarket | ListingError::Other(_) => {
             tracing::error!(action, %error, "Listing request failed");
             return web::error(StatusCode::INTERNAL_SERVER_ERROR, "something went wrong");
@@ -388,6 +407,30 @@ async fn lookup(
             "no-store",
         ),
         Err(error) => listing_error("look up property", error),
+    }
+}
+
+async fn upload_photo(
+    State(handler): State<Arc<HttpHandler>>,
+    viewer: Viewer,
+    body: Body,
+) -> Response {
+    if viewer.user_id().is_none() {
+        return authentication_required();
+    }
+    let bytes = match web::read_body(body, MAX_PHOTO_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(web::BodyError::TooLarge) => {
+            return web::error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "the photo is larger than 10 MB",
+            );
+        }
+        Err(_) => return web::error(StatusCode::BAD_REQUEST, "invalid photo upload"),
+    };
+    match handler.listings.upload_photo(bytes.to_vec()).await {
+        Ok(url) => web::json(StatusCode::CREATED, &PhotoBody { url }),
+        Err(error) => listing_error("upload listing photo", error),
     }
 }
 
@@ -606,6 +649,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn photo_upload_endpoint() {
+        let stored = FakeImages::new(Some("https://cdn.test/listing-photos/a.jpg"));
+        let app =
+            app(Service::new(None, FakeStore::with(Vec::new())).with_photo_mirror(stored.clone()));
+        let target = "/api/v1/listings/photos";
+
+        let (status, _, _) = call(&app, Method::POST, target, false, "jpeg").await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        let (status, _, body) = call(&app, Method::POST, target, true, "jpeg").await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(
+            body,
+            json!({"url": "https://cdn.test/listing-photos/a.jpg"})
+        );
+
+        let (status, _, body) = call(&app, Method::POST, target, true, "").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body, json!({"error": "the photo could not be decoded"}));
+
+        let oversized = "x".repeat(MAX_PHOTO_BYTES + 1);
+        let (status, _, body) = call(&app, Method::POST, target, true, &oversized).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(body, json!({"error": "the photo is larger than 10 MB"}));
+
+        let (status, _, body) = call(&empty_app(), Method::POST, target, true, "jpeg").await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            body,
+            json!({"error": "photo uploads are not available right now"})
+        );
+    }
+
+    #[tokio::test]
     async fn list_endpoint() {
         let sale = FakeSale::with(SaleState {
             listings: vec![Listing {
@@ -677,6 +754,7 @@ mod tests {
             "state": "AZ", "zip_code": null, "latitude": 33.41, "longitude": -111.83,
             "price": 412_500, "property_type": "Single Family",
             "listing_url": "https://www.zillow.com/homedetails/1",
+            "photo_urls": ["https://photos.zillowstatic.com/a.jpg", "https://photos.zillowstatic.com/b.jpg"],
         })
         .to_string();
         let target = "/api/v1/listings";
@@ -688,6 +766,10 @@ mod tests {
         assert_eq!(status, StatusCode::CREATED, "{created}");
         assert!(headers.get(header::CACHE_CONTROL).is_none());
         assert_eq!(store.0.lock().unwrap().created.len(), 1);
+        assert_eq!(
+            store.0.lock().unwrap().created[0].listing.image_url,
+            "https://photos.zillowstatic.com/a.jpg"
+        );
 
         let trailing = format!("{body} {{}}");
         let too_large = format!("{{\"title\":\"{}\"}}", "a".repeat(MAX_REQUEST_BYTES));

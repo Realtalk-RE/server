@@ -474,6 +474,13 @@ impl UseCases for Service {
         self.members.delete(actor, listing_id).await
     }
 
+    async fn upload_photo(&self, body: Vec<u8>) -> Result<String, ListingError> {
+        let Some(mirror) = &self.mirror else {
+            return Err(ListingError::PhotosUnavailable);
+        };
+        mirror.store_listing_photo(body).await
+    }
+
     async fn lookup(&self, query: &str) -> Result<PropertyDraft, ListingError> {
         let query = query.trim();
         if query.is_empty() || query.len() > LOOKUP_QUERY_MAX_BYTES {

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use rt_articles::{EditorCheck, Editors};
 use rt_core::accounts::Viewer;
-use rt_uploads::ImageMirror;
+use rt_uploads::{ImageMirror, MirrorError};
 
 pub struct SharedEditors(pub Arc<Editors>);
 
@@ -27,5 +27,20 @@ pub struct ListingPhotoMirror(pub ImageMirror);
 impl rt_listings::PhotoMirror for ListingPhotoMirror {
     async fn mirror_listing_photo(&self, source_url: &str) -> anyhow::Result<String> {
         Ok(self.0.mirror_listing_photo(source_url).await?)
+    }
+
+    async fn store_listing_photo(
+        &self,
+        body: Vec<u8>,
+    ) -> Result<String, rt_listings::ListingError> {
+        self.0
+            .store_listing_photo(body)
+            .await
+            .map_err(|error| match error {
+                MirrorError::Rejected(rejected) => {
+                    rt_listings::ListingError::Invalid(rejected.reason)
+                }
+                MirrorError::Failed(error) => rt_listings::ListingError::Other(error),
+            })
     }
 }

@@ -11,6 +11,7 @@ use uuid::Uuid;
 pub const SEARCH_RADIUS_MILES: f64 = 2.8;
 pub const DEFAULT_LIMIT: i64 = 50;
 pub const MAX_LIMIT: i64 = 100;
+pub const MAX_PHOTOS: usize = 10;
 pub const MARKET_REACH_MILES: f64 = 60.0;
 pub const LOOKUP_QUERY_MAX_BYTES: usize = 2048;
 
@@ -100,6 +101,7 @@ pub struct Listing {
     pub listing_url: String,
     pub listing_site: String,
     pub image_url: String,
+    pub photo_urls: Vec<String>,
     pub posted_by: Poster,
 }
 
@@ -132,6 +134,7 @@ pub struct NewListing {
     pub rent_estimate: i64,
     pub listing_url: String,
     pub image_url: String,
+    pub photo_urls: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -187,6 +190,8 @@ pub enum ListingError {
     Invalid(String),
     #[error("address lookup is not available right now")]
     LookupUnavailable,
+    #[error("photo uploads are not available right now")]
+    PhotosUnavailable,
     #[error("{0:#}")]
     Other(anyhow::Error),
 }

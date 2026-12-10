@@ -28,6 +28,10 @@ fn record(author: Uuid) -> ListingRecord {
             rent_estimate: 2450,
             listing_url: String::new(),
             image_url: "https://photos.example.test/home.jpg".into(),
+            photo_urls: vec![
+                "https://photos.example.test/home.jpg".into(),
+                "https://photos.example.test/kitchen.jpg".into(),
+            ],
         },
         created_at: Utc::now(),
     }

@@ -1,6 +1,6 @@
 use super::images::check_image_url;
 use super::links::check_listing_url;
-use super::{ListingError, NewListing, PROPERTY_TYPES, invalid, parse_code, upper};
+use super::{ListingError, MAX_PHOTOS, NewListing, PROPERTY_TYPES, invalid, parse_code, upper};
 
 const MAX_PRICE: i64 = 100_000_000;
 
@@ -20,6 +20,15 @@ pub fn validate(mut input: NewListing) -> Result<NewListing, ListingError> {
     trim(&mut input.property_type);
     trim(&mut input.listing_url);
     trim(&mut input.image_url);
+    input.photo_urls = input
+        .photo_urls
+        .iter()
+        .map(|photo| photo.trim().to_string())
+        .filter(|photo| !photo.is_empty())
+        .collect();
+    if input.photo_urls.is_empty() && !input.image_url.is_empty() {
+        input.photo_urls.push(input.image_url.clone());
+    }
 
     let problem = if input.title.is_empty() || input.title.chars().count() > 120 {
         "title must be 1-120 characters"
@@ -65,6 +74,15 @@ pub fn validate(mut input: NewListing) -> Result<NewListing, ListingError> {
     if !input.listing_url.is_empty() {
         check_listing_url(&input.listing_url)?;
     }
+    if input.photo_urls.len() > MAX_PHOTOS {
+        return Err(invalid(format!("add at most {MAX_PHOTOS} photos")));
+    }
+    for photo in &input.photo_urls {
+        check_image_url(photo)?;
+    }
     check_image_url(&input.image_url)?;
+    if let Some(cover) = input.photo_urls.first() {
+        input.image_url = cover.clone();
+    }
     Ok(input)
 }

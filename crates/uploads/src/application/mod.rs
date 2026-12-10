@@ -76,6 +76,18 @@ impl ImageMirror {
             .await
     }
 
+    pub async fn store_listing_photo(&self, body: Vec<u8>) -> Result<String, MirrorError> {
+        if body.len() > MAX_MIRRORED_IMAGE_BYTES {
+            return Err(PictureRejected::too_large().into());
+        }
+        sniff_image(&body)?;
+        let compressed = tokio::task::spawn_blocking(move || compress_listing_photo(&body))
+            .await
+            .map_err(|error| anyhow::anyhow!("encode listing photo: {error}"))??;
+        self.store(LISTING_PHOTO_FOLDER, compressed, ContentType::Jpeg)
+            .await
+    }
+
     pub fn public_base(&self) -> String {
         self.objects.public_url("")
     }
