@@ -84,3 +84,20 @@ cargo test --workspace
 
 Database tests skip unless `TEST_DATABASE_URL` and its companions are set. CI
 sets them with `cargo run -p rt-dev -- test`.
+
+## Shared rules
+
+The hub `AGENTS.md` (`../../AGENTS.md` from this repo root, or https://github.com/Realtalk-RE/realtalk) is the master copy of the shared rules and production warnings. This file carries what Codex and Gemini need when they are opened inside this repo alone.
+
+- Build no UI here; design lives in `../../systems/design`.
+- Add no new dependency without a clear need.
+- Before calling work done, run `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo run -p rt-dev -- test`.
+- Update docs in the same change when behavior changes, and delete docs that become wrong.
+- Never expose credentials. Keys live in the git-ignored `.env`. Do not read, print, copy or commit it.
+- Ask before any destructive action, any production action, and any push.
+
+## Production warnings
+
+Pushing main in apps/web or apps/server deploys to production. Railway builds and ships every push to main automatically, and nothing stages it first. Check lint, tests and git status, commit only the files for the task, and get the owner's yes before pushing.
+
+The local .env in apps/server points at the production database through an SSH tunnel (last confirmed by the owner in November 2026; nobody may open it to re-check), so writes, migrations and authenticated API tests run from a laptop hit production. Treat cargo run -p rt-dev -- migrate and cargo run -p rt-dev -- run as production changes unless the owner has confirmed otherwise. cargo run -p rt-dev -- test is safe: it ignores .env and uses a disposable container.
