@@ -6,7 +6,8 @@ use tokio::sync::Mutex;
 
 use super::{Clock, RentSource, RentTrender, SeriesSource};
 use crate::domain::{
-    Market, MarketError, Point, RegionSeries, RentTrend, clamp_months, last_points,
+    Market, MarketError, Point, RegionSeries, RegionTrend, RentTrend, clamp_months, last_points,
+    region_for,
 };
 
 const RENT_TTL: TimeDelta = TimeDelta::hours(12);
@@ -84,6 +85,23 @@ impl RentTrender for MarketService {
             points: points.to_vec(),
         })
     }
+
+    async fn region_trend(&self, place: &str, months: i64) -> Result<RegionTrend, MarketError> {
+        let rents = self.load().await;
+        if rents.is_empty() {
+            return Err(MarketError::NoData);
+        }
+        let region = region_for(&rents, place).ok_or(MarketError::UnknownMarket)?;
+        let series = rents.get(region).map_or(&[][..], Vec::as_slice);
+        let points = last_points(series, clamp_months(months) as usize + 1);
+        if points.len() < 2 {
+            return Err(MarketError::NoData);
+        }
+        Ok(RegionTrend {
+            region: region.to_string(),
+            points: points.to_vec(),
+        })
+    }
 }
 
 #[async_trait]
@@ -155,6 +173,18 @@ mod tests {
         service.rent_trend(austin(), 12).await.unwrap();
         service.rent_trend(austin(), 12).await.unwrap();
         assert_eq!(source.calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn region_trend_finds_any_metro() {
+        let service = MarketService::new(Arc::new(FakeSource::default()));
+        let trend = service.region_trend("austin, tx", 12).await.unwrap();
+        assert_eq!(trend.region, "Austin, TX");
+        assert_eq!(trend.points.len(), 3);
+        assert!(matches!(
+            service.region_trend("Boise, ID", 12).await,
+            Err(MarketError::UnknownMarket)
+        ));
     }
 
     #[tokio::test]

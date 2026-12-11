@@ -4,7 +4,8 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 
 use crate::domain::{
-    CrimeAgency, FloodZone, LayerPoint, Market, MarketError, Point, RegionSeries, RentTrend,
+    CrimeAgency, FloodZone, LayerPoint, Market, MarketError, Point, RegionSeries, RegionTrend,
+    RentTrend,
 };
 
 pub type Clock = Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>;
@@ -22,6 +23,7 @@ pub trait SeriesSource: Send + Sync {
 #[async_trait]
 pub trait RentTrender: Send + Sync {
     async fn rent_trend(&self, market: Market, months: i64) -> Result<RentTrend, MarketError>;
+    async fn region_trend(&self, place: &str, months: i64) -> Result<RegionTrend, MarketError>;
 }
 
 #[async_trait]

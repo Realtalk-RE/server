@@ -1,5 +1,7 @@
 use chrono::{DateTime, Datelike, Days, NaiveDate, Utc};
 
+use super::RegionSeries;
+
 pub const DEFAULT_MONTHS: i64 = 12;
 pub const MAX_MONTHS: i64 = 120;
 
@@ -47,6 +49,40 @@ pub struct Point {
 pub struct RentTrend {
     pub market: Market,
     pub points: Vec<Point>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RegionTrend {
+    pub region: String,
+    pub points: Vec<Point>,
+}
+
+pub fn region_for<'a>(regions: &'a RegionSeries, place: &str) -> Option<&'a str> {
+    let place = place.trim();
+    if let Some((region, _)) = regions.get_key_value(place) {
+        return Some(region);
+    }
+    let (city, state) = place.rsplit_once(", ")?;
+    let city = city.trim().to_lowercase();
+    let state = state.trim().to_uppercase();
+    if city.is_empty() || state.is_empty() {
+        return None;
+    }
+    regions
+        .keys()
+        .filter(|region| {
+            region
+                .rsplit_once(", ")
+                .is_some_and(|(region_city, region_state)| {
+                    let region_city = region_city.to_lowercase();
+                    region_state.split('-').any(|s| s == state)
+                        && (city.starts_with(&region_city)
+                            || region_city.starts_with(&city)
+                            || region_city.ends_with(&format!(" {city}")))
+                })
+        })
+        .min_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)))
+        .map(String::as_str)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -112,6 +148,38 @@ mod tests {
         for (input, expected) in [(0, DEFAULT_MONTHS), (1, 2), (24, 24), (9999, MAX_MONTHS)] {
             assert_eq!(clamp_months(input), expected);
         }
+    }
+
+    #[test]
+    fn places_find_their_zillow_metro() {
+        let regions = RegionSeries::from(
+            [
+                "Austin, TX",
+                "New York, NY",
+                "Portland, OR",
+                "Portland, ME",
+                "Columbia, SC",
+                "Columbus, OH",
+                "Urban Honolulu, HI",
+            ]
+            .map(|name| (name.to_string(), Vec::new())),
+        );
+        assert_eq!(region_for(&regions, "Austin, TX"), Some("Austin, TX"));
+        assert_eq!(region_for(&regions, " austin, tx "), Some("Austin, TX"));
+        assert_eq!(
+            region_for(&regions, "New York City, NY"),
+            Some("New York, NY")
+        );
+        assert_eq!(region_for(&regions, "Portland, ME"), Some("Portland, ME"));
+        assert_eq!(region_for(&regions, "Columbia, SC"), Some("Columbia, SC"));
+        assert_eq!(region_for(&regions, "Columbia, OH"), None);
+        assert_eq!(
+            region_for(&regions, "Honolulu, HI"),
+            Some("Urban Honolulu, HI")
+        );
+        assert_eq!(region_for(&regions, "Toronto, ON"), None);
+        assert_eq!(region_for(&regions, "Austin"), None);
+        assert_eq!(region_for(&regions, ", TX"), None);
     }
 
     #[test]

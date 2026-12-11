@@ -110,6 +110,7 @@ const OPEN: &[(&str, &str)] = &[
     ("GET", "/api/v1/podcasts/{x}/episodes"),
     ("GET", "/api/v1/prices"),
     ("GET", "/api/v1/prices/{x}"),
+    ("GET", "/api/v1/rents"),
     ("GET", "/api/v1/shared-deals/{x}"),
     ("POST", "/api/v1/stripe/webhook"),
     ("GET", "/api/v1/videos"),

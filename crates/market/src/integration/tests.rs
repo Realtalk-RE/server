@@ -164,6 +164,19 @@ impl RentTrender for Trender {
             points: vec![point(2026, 9, 2140.6)],
         })
     }
+
+    async fn region_trend(&self, place: &str, _: i64) -> Result<RegionTrend, MarketError> {
+        if self.0 {
+            return Err(MarketError::NoData);
+        }
+        if place != "Boise, ID" {
+            return Err(MarketError::UnknownMarket);
+        }
+        Ok(RegionTrend {
+            region: "Boise City, ID".to_string(),
+            points: vec![point(2026, 8, 1890.2), point(2026, 9, 1901.7)],
+        })
+    }
 }
 
 fn routes(no_data: bool, layers: LayerService, profiles: ProfileService) -> Router {
@@ -276,6 +289,27 @@ async fn rent_route() {
         parsed(&body)["error"],
         "market data is not available right now"
     );
+}
+
+#[tokio::test]
+async fn place_rent_route() {
+    let app = routes(false, empty_service(), no_profiles());
+    let (status, headers, body) = send(&app, "/api/v1/rents?place=Boise%2C%20ID&months=12").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cache_control(&headers), "public, max-age=3600");
+    assert_eq!(
+        body,
+        "{\"market\":\"Boise City, ID\",\"name\":\"Boise City\",\"metric\":\"Median rent\",\"source\":\"Zillow Observed Rent Index\",\"source_url\":\"https://www.zillow.com/research/data/\",\"points\":[{\"month\":\"2026-08\",\"value\":1890},{\"month\":\"2026-09\",\"value\":1902}]}\n"
+    );
+    let (status, _, body) = send(&app, "/api/v1/rents?place=Nowhere%2C%20ZZ").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(parsed(&body)["error"], "no rent data for that place");
+    let (status, _, _) = send(&app, "/api/v1/rents").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let app = routes(true, empty_service(), no_profiles());
+    let (status, _, _) = send(&app, "/api/v1/rents?place=Boise%2C%20ID").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
 }
 
 #[test]

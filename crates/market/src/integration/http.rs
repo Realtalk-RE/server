@@ -15,8 +15,9 @@ use serde_json::value::RawValue;
 
 use crate::application::{LayerService, ProfileService, RentTrender};
 use crate::domain::{
-    LAYER_AREA_METERS, LAYER_GRID, Layer, MarketError, Profile, RentTrend, VIEWPORT_DEFAULT_GRID,
-    VIEWPORT_MAX_GRID, VIEWPORT_MAX_SPAN, VIEWPORT_MIN_GRID, VIEWPORT_MIN_SPAN, parse_code,
+    LAYER_AREA_METERS, LAYER_GRID, Layer, MarketError, Profile, RegionTrend, RentTrend,
+    VIEWPORT_DEFAULT_GRID, VIEWPORT_MAX_GRID, VIEWPORT_MAX_SPAN, VIEWPORT_MIN_GRID,
+    VIEWPORT_MIN_SPAN, parse_code,
 };
 
 const FLOOD_WAIT: Duration = Duration::from_secs(8);
@@ -62,6 +63,7 @@ pub fn public_routes(
 ) -> Router {
     let rent_routes = Router::new()
         .route("/api/v1/markets/{code}/rent", get(rent))
+        .route("/api/v1/rents", get(place_rent))
         .with_state(rents);
     let layer_routes = Router::new()
         .route("/api/v1/markets/{code}/layers", get(market_layers))
@@ -190,6 +192,69 @@ fn rent_trend_view(trend: &RentTrend) -> RentTrendView {
                 value: GoFloat(point.value.round()),
             })
             .collect(),
+    }
+}
+
+#[derive(Serialize)]
+struct RegionTrendView {
+    market: String,
+    name: String,
+    metric: &'static str,
+    source: &'static str,
+    source_url: &'static str,
+    points: Vec<PointView>,
+}
+
+fn region_trend_view(trend: &RegionTrend) -> RegionTrendView {
+    let name = trend
+        .region
+        .rsplit_once(", ")
+        .map_or(trend.region.as_str(), |(city, _)| city);
+    RegionTrendView {
+        market: trend.region.clone(),
+        name: name.to_string(),
+        metric: "Median rent",
+        source: "Zillow Observed Rent Index",
+        source_url: ZILLOW_RESEARCH_URL,
+        points: trend
+            .points
+            .iter()
+            .map(|point| PointView {
+                month: month(point.month),
+                value: GoFloat(point.value.round()),
+            })
+            .collect(),
+    }
+}
+
+async fn place_rent(
+    State(handler): State<Arc<HttpHandler>>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let place = query_value(query.as_deref(), "place");
+    if place.trim().is_empty() {
+        return web::error(StatusCode::BAD_REQUEST, "place is required");
+    }
+    let months = requested_months(&query_value(query.as_deref(), "months"));
+    match handler.market.region_trend(&place, months).await {
+        Ok(trend) => cached(
+            web::json(StatusCode::OK, &region_trend_view(&trend)),
+            CACHE_HOUR,
+        ),
+        Err(MarketError::UnknownMarket) => {
+            web::error(StatusCode::NOT_FOUND, "no rent data for that place")
+        }
+        Err(MarketError::NoData) => web::error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "market data is not available right now",
+        ),
+        Err(error) => {
+            tracing::error!(%place, %error, "Place rent trend");
+            web::error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not load market data",
+            )
+        }
     }
 }
 
