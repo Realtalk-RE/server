@@ -6,6 +6,10 @@ use crate::domain::{
     Article, ArticleEdit, EditAuthor, FeedItem, Revision, RewrittenArticle, Status,
 };
 
+#[derive(Debug, thiserror::Error)]
+#[error("item is not about real estate")]
+pub struct NotRealEstate;
+
 #[async_trait]
 pub trait ArticleStore: Send + Sync {
     async fn exists(&self, source_url: &str) -> anyhow::Result<bool>;

@@ -6,7 +6,7 @@ use std::time::Duration;
 use chrono::{DateTime, TimeDelta, Utc};
 use uuid::Uuid;
 
-use super::{ArticleStore, FeedFetcher, PageImageFinder, PictureMirror, Rewriter};
+use super::{ArticleStore, FeedFetcher, NotRealEstate, PageImageFinder, PictureMirror, Rewriter};
 use crate::domain::{
     Article, Block, FeedItem, Image, LAYOUT_STACK, SOURCE_KIND_FEED, Section, Source, Status,
     canonical_url, ground, is_blocked, mentions_real_estate, same_story, stack_sections,
@@ -35,6 +35,7 @@ enum Outcome {
     Exists,
     Rewritten,
     Ungrounded,
+    OffTopic,
 }
 
 type IdSource = Box<dyn Fn() -> Uuid + Send + Sync>;
@@ -147,6 +148,10 @@ impl ArticleService {
                     stats.ungrounded += 1;
                     failures_in_a_row = 0;
                 }
+                Outcome::OffTopic => {
+                    stats.off_topic += 1;
+                    failures_in_a_row = 0;
+                }
             }
         }
         stats
@@ -195,6 +200,10 @@ impl ArticleService {
         tracing::info!(source_url, title = %item.title, "Rewriting article");
         let rewritten = match self.rewriter.rewrite(item).await {
             Ok(rewritten) => rewritten,
+            Err(error) if error.is::<NotRealEstate>() => {
+                tracing::info!(source_url, title = %item.title, "Dropping item that is not about real estate");
+                return Outcome::OffTopic;
+            }
             Err(error) => {
                 tracing::error!(source_url, error = %format!("{error:#}"), "Rewrite article");
                 return Outcome::Failed;

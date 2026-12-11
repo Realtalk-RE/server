@@ -6,7 +6,7 @@ mod storage;
 pub use application::{
     ArticleImageReader, ArticleReader, ArticleService, ArticleStore, DEFAULT_MAX_AGE,
     DEFAULT_MAX_PER_RUN, EditorCheck, EditorialService, EditorialStore, Editors, FeedFetcher,
-    IngestStats, PageImageFinder, PictureMirror, PictureStore, Rewriter,
+    IngestStats, NotRealEstate, PageImageFinder, PictureMirror, PictureStore, Rewriter,
 };
 pub use domain::{
     Article, ArticleEdit, Block, CITATION_HEADING, DEFAULT_EDITORIAL_LIST_LIMIT,

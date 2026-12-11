@@ -176,3 +176,9 @@ fn bodies_are_capped_and_headings_alone_say_nothing() {
     assert_eq!(blocks[1].text.chars().count(), 1200);
     assert!(DAVID_VOICE.contains("<style_guide>") && DAVID_VOICE.contains("<examples>"));
 }
+
+#[tokio::test]
+async fn items_that_are_not_real_estate_are_rejected() {
+    let (result, _) = rewrite_against(200, reply(r#"{"real_estate": false}"#), "").await;
+    assert!(result.unwrap_err().is::<NotRealEstate>());
+}

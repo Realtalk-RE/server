@@ -6,7 +6,7 @@ use reqwest::header;
 use serde::{Deserialize, Serialize};
 
 use super::read_capped;
-use crate::application::Rewriter;
+use crate::application::{NotRealEstate, Rewriter};
 use crate::domain::{Block, FeedItem, RewrittenArticle, TOPICS, clip};
 
 const ENDPOINT: &str = "https://api.anthropic.com/v1/messages";
@@ -107,6 +107,7 @@ struct ContentBlock {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct RewriteOutput {
+    real_estate: Option<bool>,
     #[serde(deserialize_with = "rt_core::web::null_as_default")]
     topic: String,
     #[serde(deserialize_with = "rt_core::web::null_as_default")]
@@ -214,6 +215,9 @@ impl Rewriter for AnthropicRewriter {
             bail!("rewrite response had no text");
         }
         let output = parse_rewrite_output(&text).context("parse rewrite output")?;
+        if output.real_estate == Some(false) {
+            return Err(NotRealEstate.into());
+        }
         let body = body_from_sections(output.sections);
         Ok(RewrittenArticle {
             topic: output.topic,
@@ -279,7 +283,7 @@ fn parse_rewrite_output(text: &str) -> anyhow::Result<RewriteOutput> {
     let mut output = serde_json::from_str::<Option<RewriteOutput>>(text)
         .context("invalid JSON")?
         .unwrap_or_default();
-    if output.headline.is_empty() || output.dek.is_empty() {
+    if output.real_estate != Some(false) && (output.headline.is_empty() || output.dek.is_empty()) {
         bail!("rewrite output is missing headline or dek");
     }
     if !TOPICS.contains(&output.topic.as_str()) {

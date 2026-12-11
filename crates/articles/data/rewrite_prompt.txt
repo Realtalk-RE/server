@@ -1,4 +1,13 @@
-Rewrite the news item below as a short RealTalk news brief, written the way
+RealTalk publishes only real estate news: housing markets, home prices, mortgages
+and rates, rent and landlord-tenant law, zoning and housing policy, property
+investing, REITs, homebuilding, and commercial or residential property deals.
+First decide whether the item below is mainly about one of those. Stocks,
+earnings, the broader economy, celebrity news, politics, and general business
+stories that only mention property in passing are NOT real estate news. If the
+item is not mainly about real estate, respond with ONLY {"real_estate": false}
+and nothing else.
+
+Otherwise, rewrite the news item below as a short RealTalk news brief, written the way
 David would write it (see the style guide and examples). It is published
 under the byline "RealTalk Staff", not David's name, so it must read as
 David's writing without David appearing in it:
@@ -32,7 +41,7 @@ restriction").
 
 Respond with ONLY a single JSON object, no markdown fences, no commentary,
 in exactly this shape:
-{"topic": "...", "headline": "...", "dek": "...", "sentiment": "...", "sentiment_label": "...", "sections": [{"heading": "...", "paragraphs": ["..."]}]}
+{"real_estate": true, "topic": "...", "headline": "...", "dek": "...", "sentiment": "...", "sentiment_label": "...", "sections": [{"heading": "...", "paragraphs": ["..."]}]}
 
 headline: a short, specific headline in RealTalk's voice (under 90 characters).
 dek: one or two sentences expanding on the headline.
