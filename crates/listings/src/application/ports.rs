@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 use super::service::SearchResult;
 use crate::domain::{
-    Listing, ListingError, ListingRecord, Market, NewListing, Place, PropertyDraft,
+    Listing, ListingError, ListingRecord, Market, NewListing, PageFacts, Place, PropertyDraft,
 };
 
 #[async_trait]
@@ -29,8 +29,8 @@ pub trait Geocoder: Send + Sync {
 }
 
 #[async_trait]
-pub trait ImageFinder: Send + Sync {
-    async fn find_image(&self, listing_url: &str) -> anyhow::Result<String>;
+pub trait ListingPageReader: Send + Sync {
+    async fn read_page(&self, listing_url: &str) -> anyhow::Result<PageFacts>;
 }
 
 #[async_trait]

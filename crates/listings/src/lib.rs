@@ -6,7 +6,7 @@ mod storage;
 mod testing;
 
 pub use application::ports::{
-    Geocoder, ImageFinder, MemberStore, PhotoMirror, Photos, SaleSource, UseCases,
+    Geocoder, ListingPageReader, MemberStore, PhotoMirror, Photos, SaleSource, UseCases,
 };
 pub use application::service::{Clock, IdGenerator, SearchResult, Service};
 pub use domain::bbox::{BoundingBox, InvalidBoundingBox, filter_by_box, parse_bounding_box};
@@ -20,7 +20,7 @@ pub use domain::{
 pub use integration::bridge::{BridgeConfig, BridgePhotos};
 pub use integration::census::CensusGeocoder;
 pub use integration::http::{HttpHandler, public_routes, routes};
-pub use integration::page_image::PageImageFinder;
+pub use integration::listing_page::PageReader;
 pub use integration::rentcast::{RentCastConfig, RentCastSource};
 pub use storage::backfill::PostgresPhotoBackfillStore;
 pub use storage::postgres::PostgresMemberStore;

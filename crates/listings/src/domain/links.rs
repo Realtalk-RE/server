@@ -159,9 +159,40 @@ pub fn member_property_type(rentcast_type: &str) -> String {
     }
 }
 
+pub fn zillow_property_type(home_type: &str) -> String {
+    let normalized = home_type.trim().to_uppercase().replace([' ', '-'], "_");
+    match normalized.as_str() {
+        "SINGLE_FAMILY" => "Single Family",
+        "CONDO" | "APARTMENT" | "COOPERATIVE" => "Condo",
+        "TOWNHOUSE" => "Townhouse",
+        "MANUFACTURED" | "MOBILE" => "Manufactured",
+        "MULTI_FAMILY" => "Multi-Family",
+        "LOT" | "LAND" => "Land",
+        _ => "",
+    }
+    .to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn maps_zillow_home_types() {
+        for (home_type, want) in [
+            ("SINGLE_FAMILY", "Single Family"),
+            ("single family", "Single Family"),
+            ("CONDO", "Condo"),
+            ("TOWNHOUSE", "Townhouse"),
+            ("MULTI_FAMILY", "Multi-Family"),
+            ("multi-family", "Multi-Family"),
+            ("MANUFACTURED", "Manufactured"),
+            ("LOT", "Land"),
+            ("HOME_TYPE_UNKNOWN", ""),
+        ] {
+            assert_eq!(zillow_property_type(home_type), want, "{home_type}");
+        }
+    }
 
     #[test]
     fn names_sites() {

@@ -298,7 +298,7 @@ fn mount_property(
         Arc::new(rt_listings::PostgresMemberStore::new(pool.clone())),
     )
     .with_geocoder(Arc::new(rt_listings::CensusGeocoder::new()))
-    .with_image_finder(Arc::new(rt_listings::PageImageFinder::new()));
+    .with_page_reader(Arc::new(rt_listings::PageReader::new()));
     if let Some(photos) = rt_listings::BridgePhotos::new(rt_listings::BridgeConfig::from_env()) {
         listings = listings.with_photos(Arc::new(photos));
     }

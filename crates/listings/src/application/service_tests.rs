@@ -308,20 +308,20 @@ fn zillow_service() -> Service {
 
 #[tokio::test]
 async fn lookup_carries_the_photo_from_the_listing_page() {
-    let images = FakeImages::new(Some("https://photos.zillowstatic.com/fp/abc-p_e.jpg"));
+    let images = FakePages::photo(Some("https://photos.zillowstatic.com/fp/abc-p_e.jpg"));
     let draft = zillow_service()
-        .with_image_finder(images.clone())
+        .with_page_reader(images.clone())
         .lookup(ZILLOW_LINK)
         .await
         .unwrap();
-    assert_eq!(Some(draft.image_url), images.image);
+    assert_eq!(Some(draft.image_url), images.image());
     assert_eq!(*images.asked.lock().unwrap(), [ZILLOW_LINK]);
 }
 
 #[tokio::test]
 async fn lookup_without_a_photo_still_succeeds() {
     let draft = zillow_service()
-        .with_image_finder(FakeImages::new(None))
+        .with_page_reader(FakePages::photo(None))
         .lookup(ZILLOW_LINK)
         .await
         .unwrap();
@@ -330,29 +330,29 @@ async fn lookup_without_a_photo_still_succeeds() {
 
 #[tokio::test]
 async fn lookup_prefers_the_mls_photo_over_the_page() {
-    let pages = FakeImages::new(Some("https://photos.zillowstatic.com/page.jpg"));
+    let pages = FakePages::photo(Some("https://photos.zillowstatic.com/page.jpg"));
     let mls = FakeImages::new(Some("https://photos.bridgedataoutput.com/mls.jpg"));
     let draft = zillow_service()
-        .with_image_finder(pages.clone())
+        .with_page_reader(pages.clone())
         .with_photos(mls.clone())
         .lookup(ZILLOW_LINK)
         .await
         .unwrap();
     assert_eq!(Some(draft.image_url), mls.image);
-    assert!(pages.asked.lock().unwrap().is_empty());
+    assert_eq!(*pages.asked.lock().unwrap(), [ZILLOW_LINK]);
     assert_eq!(mls.asked.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
 async fn lookup_falls_back_to_the_page_when_the_mls_has_no_photo() {
-    let pages = FakeImages::new(Some("https://photos.zillowstatic.com/page.jpg"));
+    let pages = FakePages::photo(Some("https://photos.zillowstatic.com/page.jpg"));
     let draft = zillow_service()
-        .with_image_finder(pages.clone())
+        .with_page_reader(pages.clone())
         .with_photos(FakeImages::new(None))
         .lookup(ZILLOW_LINK)
         .await
         .unwrap();
-    assert_eq!(Some(draft.image_url), pages.image);
+    assert_eq!(Some(draft.image_url), pages.image());
 }
 
 #[tokio::test]
@@ -360,7 +360,7 @@ async fn lookup_uses_the_mirrored_photo_and_keeps_the_source_when_mirroring_fail
     let source = "https://photos.zillowstatic.com/page.jpg";
     let stored = FakeImages::new(Some("https://cdn.example.com/a.jpg"));
     let draft = zillow_service()
-        .with_image_finder(FakeImages::new(Some(source)))
+        .with_page_reader(FakePages::photo(Some(source)))
         .with_photo_mirror(stored.clone())
         .lookup(ZILLOW_LINK)
         .await
@@ -369,7 +369,7 @@ async fn lookup_uses_the_mirrored_photo_and_keeps_the_source_when_mirroring_fail
     assert_eq!(*stored.asked.lock().unwrap(), [source]);
 
     let draft = zillow_service()
-        .with_image_finder(FakeImages::new(Some(source)))
+        .with_page_reader(FakePages::photo(Some(source)))
         .with_photo_mirror(FakeImages::new(None))
         .lookup(ZILLOW_LINK)
         .await
@@ -564,4 +564,44 @@ async fn lookup_keeps_a_successful_rent_when_an_overlapping_estimate_fails_later
     let later = lookup_rent(&service).await;
     assert_eq!(sale.overlapping.load(Ordering::SeqCst), 2450);
     assert_eq!((first, later), (2450, 2450));
+}
+
+#[tokio::test]
+async fn lookup_takes_price_and_details_from_the_listing_page() {
+    let pages = FakePages::new(Some(PageFacts {
+        price: 449_000,
+        bedrooms: 4,
+        bathrooms: 2.5,
+        square_feet: 1_900,
+        property_type: "Townhouse".to_string(),
+        ..PageFacts::default()
+    }));
+    let draft = zillow_service()
+        .with_page_reader(pages)
+        .lookup(ZILLOW_LINK)
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            draft.price,
+            draft.bedrooms,
+            draft.bathrooms,
+            draft.square_feet
+        ),
+        (449_000, 4, 2.5, 1_900)
+    );
+    assert_eq!(draft.property_type, "Townhouse");
+    assert_eq!(draft.rent_estimate, 2450);
+}
+
+#[tokio::test]
+async fn lookup_keeps_the_source_details_when_the_page_is_blocked() {
+    let plain = zillow_service().lookup(ZILLOW_LINK).await.unwrap();
+    let blocked = zillow_service()
+        .with_page_reader(FakePages::new(None))
+        .lookup(ZILLOW_LINK)
+        .await
+        .unwrap();
+    assert_eq!(blocked, plain);
+    assert_eq!(blocked.price, 412_500);
 }

@@ -138,6 +138,16 @@ pub struct NewListing {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
+pub struct PageFacts {
+    pub image_url: String,
+    pub price: i64,
+    pub bedrooms: i64,
+    pub bathrooms: f64,
+    pub square_feet: i64,
+    pub property_type: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct PropertyDraft {
     pub market: String,
     pub title: String,

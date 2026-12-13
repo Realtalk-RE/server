@@ -6,11 +6,11 @@ use chrono::{DateTime, TimeDelta, Utc};
 use uuid::Uuid;
 
 use crate::application::ports::{
-    Geocoder, ImageFinder, MemberStore, PhotoMirror, Photos, SaleSource,
+    Geocoder, ListingPageReader, MemberStore, PhotoMirror, Photos, SaleSource,
 };
 use crate::application::service::Clock;
 use crate::domain::{
-    Listing, ListingError, ListingRecord, Market, NewListing, Place, Source, invalid,
+    Listing, ListingError, ListingRecord, Market, NewListing, PageFacts, Place, Source, invalid,
 };
 
 pub fn time(value: &str) -> DateTime<Utc> {
@@ -189,10 +189,36 @@ impl FakeImages {
     }
 }
 
+pub struct FakePages {
+    pub facts: Option<PageFacts>,
+    pub asked: Mutex<Vec<String>>,
+}
+
+impl FakePages {
+    pub fn new(facts: Option<PageFacts>) -> Arc<Self> {
+        Arc::new(Self {
+            facts,
+            asked: Mutex::default(),
+        })
+    }
+
+    pub fn photo(image: Option<&str>) -> Arc<Self> {
+        Self::new(image.map(|image| PageFacts {
+            image_url: image.to_string(),
+            ..PageFacts::default()
+        }))
+    }
+
+    pub fn image(&self) -> Option<String> {
+        self.facts.as_ref().map(|facts| facts.image_url.clone())
+    }
+}
+
 #[async_trait]
-impl ImageFinder for FakeImages {
-    async fn find_image(&self, listing_url: &str) -> anyhow::Result<String> {
-        self.answer(listing_url)
+impl ListingPageReader for FakePages {
+    async fn read_page(&self, listing_url: &str) -> anyhow::Result<PageFacts> {
+        self.asked.lock().unwrap().push(listing_url.to_string());
+        self.facts.clone().ok_or_else(|| anyhow::anyhow!("blocked"))
     }
 }
 

@@ -7,7 +7,9 @@ use chrono::{DateTime, TimeDelta, Utc};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
-use super::ports::{Geocoder, ImageFinder, MemberStore, PhotoMirror, Photos, SaleSource, UseCases};
+use super::ports::{
+    Geocoder, ListingPageReader, MemberStore, PhotoMirror, Photos, SaleSource, UseCases,
+};
 use crate::domain::geography::{covered_market_names, market_near};
 use crate::domain::links::{
     address_from_query, member_property_type, normalize_address, site_name,
@@ -15,7 +17,7 @@ use crate::domain::links::{
 use crate::domain::validation::validate;
 use crate::domain::{
     LOOKUP_QUERY_MAX_BYTES, Listing, ListingError, ListingRecord, MAX_LIMIT, Market, NewListing,
-    PropertyDraft, Source, clamp_limit, first_non_empty, invalid, upper,
+    PageFacts, PropertyDraft, Source, clamp_limit, first_non_empty, invalid, upper,
 };
 
 const SALE_TTL: TimeDelta = TimeDelta::hours(24);
@@ -72,7 +74,7 @@ struct Cache {
 pub struct Service {
     sale: Option<Arc<dyn SaleSource>>,
     geocoder: Option<Arc<dyn Geocoder>>,
-    images: Option<Arc<dyn ImageFinder>>,
+    pages: Option<Arc<dyn ListingPageReader>>,
     mirror: Option<Arc<dyn PhotoMirror>>,
     photos: Option<Arc<dyn Photos>>,
     members: Arc<dyn MemberStore>,
@@ -86,7 +88,7 @@ impl Service {
         Self {
             sale,
             geocoder: None,
-            images: None,
+            pages: None,
             mirror: None,
             photos: None,
             members,
@@ -101,8 +103,8 @@ impl Service {
         self
     }
 
-    pub fn with_image_finder(mut self, images: Arc<dyn ImageFinder>) -> Self {
-        self.images = Some(images);
+    pub fn with_page_reader(mut self, pages: Arc<dyn ListingPageReader>) -> Self {
+        self.pages = Some(pages);
         self
     }
 
@@ -348,29 +350,23 @@ impl Service {
         entry
     }
 
-    async fn listing_image(&self, listing_url: &str, found: &Listing) -> String {
-        let source = self.source_photo(listing_url, found).await;
+    async fn listing_image(&self, page_image: String, found: &Listing) -> String {
+        let image = self.mls_photo(found).await;
+        let source = if image.is_empty() { page_image } else { image };
         self.compressed_photo(source).await
     }
 
-    async fn source_photo(&self, listing_url: &str, found: &Listing) -> String {
-        let image = self.mls_photo(found).await;
-        if !image.is_empty() {
-            return image;
-        }
-        let Some(images) = &self.images else {
-            return String::new();
+    async fn page_facts(&self, listing_url: &str) -> PageFacts {
+        let Some(pages) = &self.pages else {
+            return PageFacts::default();
         };
         if listing_url.is_empty() {
-            return String::new();
+            return PageFacts::default();
         }
-        images
-            .find_image(listing_url)
-            .await
-            .unwrap_or_else(|error| {
-                tracing::info!(site = %site_name(listing_url), %error, "Listing photo not found");
-                String::new()
-            })
+        pages.read_page(listing_url).await.unwrap_or_else(|error| {
+            tracing::info!(site = %site_name(listing_url), %error, "Listing page not read");
+            PageFacts::default()
+        })
     }
 
     async fn compressed_photo(&self, source: String) -> String {
@@ -497,13 +493,19 @@ impl UseCases for Service {
         if listing_url.is_empty() {
             listing_url = found.listing_url.clone();
         }
-        let image_url = self.listing_image(&listing_url, &found).await;
+        let page = self.page_facts(&listing_url).await;
+        let image_url = self.listing_image(page.image_url, &found).await;
+        let property_type = if page.property_type.is_empty() {
+            member_property_type(&found.property_type)
+        } else {
+            page.property_type
+        };
         Ok(PropertyDraft {
             image_url,
             market: market.code.to_string(),
             title: first_non_empty(&[&found.title, &found.address]),
             state: upper(&found.state),
-            property_type: member_property_type(&found.property_type),
+            property_type,
             listing_site: site_name(&listing_url),
             listing_url,
             address: found.address,
@@ -511,13 +513,25 @@ impl UseCases for Service {
             zip_code: found.zip_code,
             latitude: found.latitude,
             longitude: found.longitude,
-            price: found.price,
-            bedrooms: found.bedrooms,
-            bathrooms: found.bathrooms,
-            square_feet: found.square_feet,
+            price: page_or(page.price, found.price),
+            bedrooms: page_or(page.bedrooms, found.bedrooms),
+            bathrooms: if page.bathrooms > 0.0 {
+                page.bathrooms
+            } else {
+                found.bathrooms
+            },
+            square_feet: page_or(page.square_feet, found.square_feet),
             units: found.units,
             rent_estimate: found.rent_estimate,
         })
+    }
+}
+
+fn page_or(from_page: i64, from_source: i64) -> i64 {
+    if from_page > 0 {
+        from_page
+    } else {
+        from_source
     }
 }
 
