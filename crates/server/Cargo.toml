@@ -38,6 +38,7 @@ rt-podcasts.workspace = true
 rt-portfolio.workspace = true
 rt-uploads.workspace = true
 rt-wishlist.workspace = true
+rt-squad.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 tokio.workspace = true

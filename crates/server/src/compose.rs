@@ -202,6 +202,10 @@ fn mount_community(
         ))),
     )));
 
+    let squad = Arc::new(rt_squad::HttpHandler::new(Arc::new(
+        rt_squad::SquadService::new(Arc::new(rt_squad::PostgresSquadStore::new(pool.clone()))),
+    )));
+
     add(
         &mut groups.open,
         rt_landlord::public_routes(landlord.clone()),
@@ -232,6 +236,7 @@ fn mount_community(
     );
     add(&mut groups.required_auth, rt_landlord::routes(landlord));
     add(&mut groups.required_auth, rt_wishlist::routes(wishlist));
+    add(&mut groups.required_auth, rt_squad::routes(squad));
 }
 
 fn mount_market(
