@@ -8,7 +8,10 @@ use uuid::Uuid;
 
 pub use rt_market::SeriesSource as ValueSeries;
 
-use crate::domain::{Input, PortfolioError, Property, SOURCE_MEMBER, Summary, summarize};
+use crate::domain::{
+    Input, PortfolioError, Property, PublicDoor, SOURCE_MEMBER, Summary, public_door_limit,
+    summarize,
+};
 
 pub type IdGenerator = Arc<dyn Fn() -> Uuid + Send + Sync>;
 
@@ -18,6 +21,9 @@ pub trait PortfolioStore: Send + Sync {
     async fn create(&self, owner: Uuid, property: &Property) -> anyhow::Result<()>;
     async fn update(&self, owner: Uuid, property: &Property) -> anyhow::Result<bool>;
     async fn delete(&self, owner: Uuid, id: Uuid) -> anyhow::Result<bool>;
+    async fn set_public(&self, owner: Uuid, id: Uuid, public: bool) -> anyhow::Result<bool>;
+    async fn public_by_id(&self, id: Uuid) -> anyhow::Result<Option<PublicDoor>>;
+    async fn public_by_handle(&self, handle: &str, limit: i64) -> anyhow::Result<Vec<PublicDoor>>;
 }
 
 pub struct Service {
@@ -102,6 +108,54 @@ impl Service {
             return Err(PortfolioError::NotFound);
         }
         Ok(())
+    }
+
+    pub async fn set_public(
+        &self,
+        owner: Uuid,
+        id: Uuid,
+        public: bool,
+    ) -> Result<(), PortfolioError> {
+        if !self.store.set_public(owner, id, public).await? {
+            return Err(PortfolioError::NotFound);
+        }
+        Ok(())
+    }
+
+    pub async fn public_door(&self, id: Uuid) -> Result<PublicDoor, PortfolioError> {
+        let door = self
+            .store
+            .public_by_id(id)
+            .await?
+            .ok_or(PortfolioError::NotFound)?;
+        Ok(self.valued_door(door).await)
+    }
+
+    pub async fn public_doors(
+        &self,
+        handle: &str,
+        limit: Option<i64>,
+    ) -> Result<Vec<PublicDoor>, PortfolioError> {
+        let doors = self
+            .store
+            .public_by_handle(handle, public_door_limit(limit))
+            .await?;
+        let mut valued = Vec::with_capacity(doors.len());
+        for door in doors {
+            valued.push(self.valued_door(door).await);
+        }
+        Ok(valued)
+    }
+
+    async fn valued_door(&self, door: PublicDoor) -> PublicDoor {
+        let handle = door.handle;
+        let property = self
+            .valued_properties(vec![door.property])
+            .await
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+        PublicDoor { handle, property }
     }
 
     async fn value_as_of(

@@ -58,3 +58,59 @@ async fn every_portfolio_query_runs() {
     assert!(store.delete(owner, property.id).await.unwrap());
     assert!(store.list(owner).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn sharing_exposes_only_public_doors_without_the_address() {
+    let Some(database) = support::database().await else {
+        return;
+    };
+    let store = PostgresStore::new(database.pool.clone());
+    let owner = support::account(&database.pool).await;
+    let stranger = support::account(&database.pool).await;
+    let handle = format!("owner_{}", &Uuid::new_v4().simple().to_string()[..8]);
+    sqlx::query("INSERT INTO app.profiles (id, handle) VALUES ($1, $2)")
+        .bind(owner)
+        .bind(&handle)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    let now = Utc::now();
+    let property = Property {
+        id: Uuid::new_v4(),
+        input: Input {
+            name: "Mesa duplex".into(),
+            address: "1 Main St".into(),
+            city: "Mesa".into(),
+            property_type: "duplex".into(),
+            units: 2,
+            ..Input::default()
+        },
+        created_at: now,
+        updated_at: now,
+        ..Property::default()
+    };
+    store.create(owner, &property).await.unwrap();
+
+    assert!(store.public_by_id(property.id).await.unwrap().is_none());
+    assert!(
+        store
+            .public_by_handle(&handle, 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    assert!(!store.set_public(stranger, property.id, true).await.unwrap());
+    assert!(store.public_by_id(property.id).await.unwrap().is_none());
+
+    assert!(store.set_public(owner, property.id, true).await.unwrap());
+    let door = store.public_by_id(property.id).await.unwrap().unwrap();
+    assert_eq!(door.handle, handle);
+    assert_eq!(door.property.input.name, "Mesa duplex");
+    assert_eq!(door.property.input.address, "");
+    assert_eq!(store.public_by_handle(&handle, 10).await.unwrap().len(), 1);
+    assert!(store.list(owner).await.unwrap()[0].is_public);
+
+    assert!(store.set_public(owner, property.id, false).await.unwrap());
+    assert!(store.public_by_id(property.id).await.unwrap().is_none());
+}

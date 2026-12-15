@@ -56,6 +56,48 @@ impl PortfolioStore for MemoryStore {
         owned.retain(|row| row.id != id);
         Ok(owned.len() < before)
     }
+
+    async fn set_public(&self, owner: Uuid, id: Uuid, public: bool) -> anyhow::Result<bool> {
+        let mut rows = self.0.lock().unwrap();
+        let row = rows
+            .entry(owner)
+            .or_default()
+            .iter_mut()
+            .find(|row| row.id == id);
+        Ok(row.map(|row| row.is_public = public).is_some())
+    }
+
+    async fn public_by_id(&self, id: Uuid) -> anyhow::Result<Option<PublicDoor>> {
+        let rows = self.0.lock().unwrap();
+        Ok(rows
+            .values()
+            .flatten()
+            .find(|row| row.id == id && row.is_public)
+            .map(|property| PublicDoor {
+                handle: "member".to_string(),
+                property: Property {
+                    input: Input {
+                        address: String::new(),
+                        ..property.input.clone()
+                    },
+                    ..property.clone()
+                },
+            }))
+    }
+
+    async fn public_by_handle(&self, handle: &str, limit: i64) -> anyhow::Result<Vec<PublicDoor>> {
+        let rows = self.0.lock().unwrap();
+        Ok(rows
+            .values()
+            .flatten()
+            .filter(|row| row.is_public && handle == "member")
+            .take(usize::try_from(limit)?)
+            .map(|property| PublicDoor {
+                handle: handle.to_string(),
+                property: property.clone(),
+            })
+            .collect())
+    }
 }
 
 struct Values(Vec<Point>);
@@ -321,7 +363,8 @@ async fn edit_resets_value_as_of_only_when_the_value_changes() {
 }
 
 fn app(service: Service) -> Router {
-    routes(Arc::new(HttpHandler::new(Arc::new(service))))
+    let handler = Arc::new(HttpHandler::new(Arc::new(service)));
+    routes(handler.clone()).merge(public_routes(handler))
 }
 
 async fn send(
@@ -388,7 +431,7 @@ async fn http_add_then_list_returns_totals() {
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(
         body,
-        "{\"property\":{\"id\":\"00000000-0000-0000-0000-000000000007\",\"name\":\"Mesa ranch\",\"address\":\"\",\"city\":\"Mesa\",\"market\":\"PHX\",\"type\":\"single-family\",\"units\":1,\"purchase_price\":380000,\"current_value\":0,\"loan_balance\":290000,\"monthly_rent\":2100,\"monthly_mortgage\":1500,\"monthly_expenses\":300,\"purchased_on\":\"\",\"monthly_cash_flow\":300,\"value\":380000,\"equity\":90000,\"updated_at\":\"2026-11-16T00:00:00Z\",\"value_as_of\":\"\",\"value_source\":\"\",\"history\":[]}}\n"
+        "{\"property\":{\"id\":\"00000000-0000-0000-0000-000000000007\",\"name\":\"Mesa ranch\",\"address\":\"\",\"city\":\"Mesa\",\"market\":\"PHX\",\"type\":\"single-family\",\"units\":1,\"purchase_price\":380000,\"current_value\":0,\"loan_balance\":290000,\"monthly_rent\":2100,\"monthly_mortgage\":1500,\"monthly_expenses\":300,\"purchased_on\":\"\",\"monthly_cash_flow\":300,\"value\":380000,\"equity\":90000,\"updated_at\":\"2026-11-16T00:00:00Z\",\"value_as_of\":\"\",\"value_source\":\"\",\"is_public\":false,\"history\":[]}}\n"
     );
     let (status, body) = send(&app, owner, Method::GET, "/api/v1/portfolio", "", "").await;
     assert_eq!(status, StatusCode::OK);
@@ -499,4 +542,129 @@ async fn http_rejects_bad_bodies() {
     let accepted = r#"{"name":"x","city":"y","type":"land"}"#;
     let (status, _) = post(&app, "application/json; charset=utf-8", accepted).await;
     assert_eq!(status, StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn http_shared_door_shows_numbers_only_and_private_door_is_hidden() {
+    let id = Uuid::from_u128(9);
+    let service = service_at(Arc::default(), instant(2026, 11, 16)).with_ids(Arc::new(move || id));
+    let app = app(service);
+    let owner = Some(Uuid::new_v4());
+    let (status, _) = send(
+        &app,
+        owner,
+        Method::POST,
+        "/api/v1/portfolio",
+        "application/json",
+        r#"{"name":"Mesa ranch","address":"1 Main St","city":"Mesa","market":"PHX","type":"single-family","monthly_rent":2100,"monthly_mortgage":1500,"monthly_expenses":300,"purchase_price":380000,"loan_balance":290000,"purchased_on":"2024-03-12"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let door = format!("/api/v1/doors/{id}");
+    let (status, body) = send(&app, None, Method::GET, &door, "", "").await;
+    assert_eq!(
+        (status, body.as_str()),
+        (StatusCode::NOT_FOUND, "{\"error\":\"not found\"}\n")
+    );
+
+    let share = format!("/api/v1/portfolio/{id}/public");
+    let (status, _) = send(
+        &app,
+        owner,
+        Method::PUT,
+        &share,
+        "application/json",
+        r#"{"public":true}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (status, body) = send(&app, None, Method::GET, &door, "", "").await;
+    assert_eq!(status, StatusCode::OK);
+    let view: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(view["name"], json!("Mesa ranch"));
+    assert_eq!(view["purchased_year"], json!(2024));
+    for hidden in [
+        "address",
+        "loan_balance",
+        "monthly_mortgage",
+        "monthly_expenses",
+    ] {
+        assert!(view.get(hidden).is_none(), "{hidden} leaked");
+    }
+
+    let (status, body) = send(
+        &app,
+        None,
+        Method::GET,
+        "/api/v1/profiles/member/doors",
+        "",
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let list: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(list["doors"].as_array().unwrap().len(), 1);
+
+    let (status, _) = send(
+        &app,
+        owner,
+        Method::PUT,
+        &share,
+        "application/json",
+        r#"{"public":false}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = send(&app, None, Method::GET, &door, "", "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn http_only_the_owner_can_share_a_door() {
+    let id = Uuid::from_u128(11);
+    let service = service_at(Arc::default(), instant(2026, 11, 16)).with_ids(Arc::new(move || id));
+    let app = app(service);
+    let owner = Some(Uuid::new_v4());
+    send(
+        &app,
+        owner,
+        Method::POST,
+        "/api/v1/portfolio",
+        "application/json",
+        r#"{"name":"Mesa ranch","city":"Mesa","type":"single-family"}"#,
+    )
+    .await;
+    let share = format!("/api/v1/portfolio/{id}/public");
+    let (status, _) = send(
+        &app,
+        Some(Uuid::new_v4()),
+        Method::PUT,
+        &share,
+        "application/json",
+        r#"{"public":true}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = send(
+        &app,
+        None,
+        Method::PUT,
+        &share,
+        "application/json",
+        r#"{"public":true}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = send(
+        &app,
+        owner,
+        Method::PUT,
+        &share,
+        "application/json",
+        r#"{"public":"yes"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }

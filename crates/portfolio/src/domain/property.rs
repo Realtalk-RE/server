@@ -56,9 +56,25 @@ pub struct Property {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub value_as_of: Option<NaiveDate>,
+    pub is_public: bool,
     pub estimated_value: i64,
     pub value_source: &'static str,
     pub history: Vec<HistoryPoint>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PublicDoor {
+    pub handle: String,
+    pub property: Property,
+}
+
+pub const DEFAULT_PUBLIC_DOORS: i64 = 20;
+pub const MAX_PUBLIC_DOORS: i64 = 50;
+
+pub fn public_door_limit(requested: Option<i64>) -> i64 {
+    requested
+        .unwrap_or(DEFAULT_PUBLIC_DOORS)
+        .clamp(1, MAX_PUBLIC_DOORS)
 }
 
 impl Property {

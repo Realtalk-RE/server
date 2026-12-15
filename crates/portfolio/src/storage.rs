@@ -6,14 +6,40 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use crate::application::PortfolioStore;
-use crate::domain::{Input, Property};
+use crate::domain::{Input, Property, PublicDoor};
 
 const LIST_SQL: &str = "SELECT id, name, address, city, market, property_type, units, purchase_price,
 	current_value, loan_balance, monthly_rent, monthly_mortgage, monthly_expenses, created_at, updated_at,
-	purchased_on, value_as_of
+	purchased_on, value_as_of, is_public
 			FROM app.portfolio_properties
 			WHERE owner_id = $1
 			ORDER BY created_at, id";
+
+const PUBLIC_BY_ID_SQL: &str =
+    "SELECT p.id, p.name, ''::text AS address, p.city, p.market, p.property_type,
+		p.units, p.purchase_price, p.current_value, p.loan_balance, p.monthly_rent, p.monthly_mortgage,
+		p.monthly_expenses, p.created_at, p.updated_at, p.purchased_on, p.value_as_of, p.is_public,
+		a.handle
+			FROM app.portfolio_properties p
+			JOIN app.profiles a ON a.id = p.owner_id
+			WHERE p.id = $1 AND p.is_public";
+
+const PUBLIC_BY_HANDLE_SQL: &str =
+    "SELECT p.id, p.name, ''::text AS address, p.city, p.market, p.property_type,
+		p.units, p.purchase_price, p.current_value, p.loan_balance, p.monthly_rent, p.monthly_mortgage,
+		p.monthly_expenses, p.created_at, p.updated_at, p.purchased_on, p.value_as_of, p.is_public,
+		a.handle
+			FROM app.portfolio_properties p
+			JOIN app.profiles a ON a.id = p.owner_id
+			WHERE a.handle = $1 AND p.is_public
+			ORDER BY p.created_at, p.id
+			LIMIT $2";
+
+const SET_PUBLIC_SQL: &str = "
+			UPDATE app.portfolio_properties
+			SET is_public = $3
+			WHERE id = $1 AND owner_id = $2
+			RETURNING id";
 
 const CREATE_SQL: &str = "
 			INSERT INTO app.portfolio_properties (id, owner_id, name, address, city, market, property_type,
@@ -117,6 +143,50 @@ impl PostgresStore {
         tx.commit().await?;
         Ok(result.rows_affected() > 0)
     }
+
+    async fn flip_public(&self, owner: Uuid, id: Uuid, public: bool) -> anyhow::Result<bool> {
+        let mut tx = db::user_tx(&self.pool, owner).await?;
+        let row = sqlx::query(SET_PUBLIC_SQL)
+            .bind(id)
+            .bind(owner)
+            .bind(public)
+            .fetch_optional(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(row.is_some())
+    }
+
+    async fn select_public_by_id(&self, id: Uuid) -> anyhow::Result<Option<PublicDoor>> {
+        let mut tx = self.pool.begin().await?;
+        let row = sqlx::query(PUBLIC_BY_ID_SQL)
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(row.as_ref().map(public_door).transpose()?)
+    }
+
+    async fn select_public_by_handle(
+        &self,
+        handle: &str,
+        limit: i64,
+    ) -> anyhow::Result<Vec<PublicDoor>> {
+        let mut tx = self.pool.begin().await?;
+        let rows = sqlx::query(PUBLIC_BY_HANDLE_SQL)
+            .bind(handle)
+            .bind(limit)
+            .fetch_all(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(rows.iter().map(public_door).collect::<Result<_, _>>()?)
+    }
+}
+
+fn public_door(row: &PgRow) -> Result<PublicDoor, sqlx::Error> {
+    Ok(PublicDoor {
+        handle: row.try_get("handle")?,
+        property: property(row)?,
+    })
 }
 
 fn property(row: &PgRow) -> Result<Property, sqlx::Error> {
@@ -141,6 +211,7 @@ fn property(row: &PgRow) -> Result<Property, sqlx::Error> {
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
         value_as_of: row.try_get("value_as_of")?,
+        is_public: row.try_get("is_public")?,
         ..Property::default()
     })
 }
@@ -167,5 +238,23 @@ impl PortfolioStore for PostgresStore {
         self.remove(owner, id)
             .await
             .context("remove portfolio property")
+    }
+
+    async fn set_public(&self, owner: Uuid, id: Uuid, public: bool) -> anyhow::Result<bool> {
+        self.flip_public(owner, id, public)
+            .await
+            .context("share portfolio property")
+    }
+
+    async fn public_by_id(&self, id: Uuid) -> anyhow::Result<Option<PublicDoor>> {
+        self.select_public_by_id(id)
+            .await
+            .context("read public door")
+    }
+
+    async fn public_by_handle(&self, handle: &str, limit: i64) -> anyhow::Result<Vec<PublicDoor>> {
+        self.select_public_by_handle(handle, limit)
+            .await
+            .context("list public doors")
     }
 }

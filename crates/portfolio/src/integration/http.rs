@@ -7,15 +7,15 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
-use chrono::{NaiveDate, SecondsFormat};
+use chrono::{Datelike, NaiveDate, SecondsFormat};
 use rt_core::accounts::Viewer;
 use rt_core::web;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::decode::{InputView, read_input};
 use crate::application::Service;
-use crate::domain::{Input, PortfolioError, Property, Summary};
+use crate::domain::{Input, PortfolioError, Property, PublicDoor, Summary};
 
 pub struct HttpHandler {
     portfolio: Arc<Service>,
@@ -31,7 +31,48 @@ pub fn routes(handler: Arc<HttpHandler>) -> Router {
     Router::new()
         .route("/api/v1/portfolio", get(list).post(add))
         .route("/api/v1/portfolio/{id}", put(edit).delete(remove))
+        .route("/api/v1/portfolio/{id}/public", put(share))
         .with_state(handler)
+}
+
+pub fn public_routes(handler: Arc<HttpHandler>) -> Router {
+    Router::new()
+        .route("/api/v1/doors/{id}", get(public_door_by_id))
+        .route(
+            "/api/v1/profiles/{handle}/doors",
+            get(public_doors_by_handle),
+        )
+        .with_state(handler)
+}
+
+const MAX_SHARE_BYTES: usize = 256;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShareBody {
+    public: bool,
+}
+
+#[derive(Serialize)]
+struct PublicDoorView {
+    id: String,
+    handle: String,
+    name: String,
+    city: String,
+    market: String,
+    #[serde(rename = "type")]
+    property_type: String,
+    units: i64,
+    value: i64,
+    monthly_rent: i64,
+    monthly_cash_flow: i64,
+    equity: i64,
+    purchased_year: Option<i32>,
+}
+
+#[derive(Serialize)]
+struct PublicDoorsView {
+    doors: Vec<PublicDoorView>,
 }
 
 #[derive(Serialize)]
@@ -51,6 +92,7 @@ struct PropertyView {
     updated_at: String,
     value_as_of: String,
     value_source: &'static str,
+    is_public: bool,
     history: Vec<HistoryView>,
 }
 
@@ -151,6 +193,7 @@ fn property_view(property: Property) -> PropertyView {
             .to_rfc3339_opts(SecondsFormat::Secs, true),
         value_as_of: property.value_as_of.map(format_date).unwrap_or_default(),
         value_source: property.value_source,
+        is_public: property.is_public,
         history: property
             .history
             .into_iter()
@@ -292,5 +335,84 @@ async fn remove(
     match handler.portfolio.remove(owner, id).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => failure("remove", error),
+    }
+}
+
+fn public_door_view(door: PublicDoor) -> PublicDoorView {
+    let property = door.property;
+    PublicDoorView {
+        id: property.id.to_string(),
+        handle: door.handle,
+        monthly_cash_flow: property.monthly_cash_flow(),
+        value: property.value(),
+        equity: property.equity(),
+        purchased_year: property.input.purchased_on.map(|date| date.year()),
+        name: property.input.name,
+        city: property.input.city,
+        market: property.input.market,
+        property_type: property.input.property_type,
+        units: property.input.units,
+        monthly_rent: property.input.monthly_rent,
+    }
+}
+
+fn cached(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=60"),
+    );
+    response
+}
+
+async fn share(
+    State(handler): State<Arc<HttpHandler>>,
+    viewer: Viewer,
+    path: Result<Path<String>, PathRejection>,
+    body: Body,
+) -> Response {
+    let Some(owner) = viewer.user_id() else {
+        return unauthenticated();
+    };
+    let Some(id) = property_id(path) else {
+        return not_found();
+    };
+    let share: ShareBody = match web::read_json(body, MAX_SHARE_BYTES).await {
+        Ok(share) => share,
+        Err(error) => return web::error(StatusCode::BAD_REQUEST, &error.to_string()),
+    };
+    match handler.portfolio.set_public(owner, id, share.public).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => failure("share", error),
+    }
+}
+
+async fn public_door_by_id(
+    State(handler): State<Arc<HttpHandler>>,
+    path: Result<Path<String>, PathRejection>,
+) -> Response {
+    let Some(id) = property_id(path) else {
+        return not_found();
+    };
+    match handler.portfolio.public_door(id).await {
+        Ok(door) => cached(web::json(StatusCode::OK, &public_door_view(door))),
+        Err(error) => failure("public door", error),
+    }
+}
+
+async fn public_doors_by_handle(
+    State(handler): State<Arc<HttpHandler>>,
+    path: Result<Path<String>, PathRejection>,
+) -> Response {
+    let Ok(Path(handle)) = path else {
+        return not_found();
+    };
+    match handler.portfolio.public_doors(&handle, None).await {
+        Ok(doors) => cached(web::json(
+            StatusCode::OK,
+            &PublicDoorsView {
+                doors: doors.into_iter().map(public_door_view).collect(),
+            },
+        )),
+        Err(error) => failure("public doors", error),
     }
 }

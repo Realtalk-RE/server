@@ -328,6 +328,10 @@ fn mount_property(
         rt_listings::public_routes(listings.clone()),
     );
     add(&mut groups.required_auth, rt_listings::routes(listings));
+    add(
+        &mut groups.open,
+        rt_portfolio::public_routes(portfolio.clone()),
+    );
     add(&mut groups.required_auth, rt_portfolio::routes(portfolio));
     Ok(())
 }
