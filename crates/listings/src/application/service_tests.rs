@@ -246,19 +246,18 @@ async fn delete_rejects_a_non_uuid() {
 
 #[tokio::test]
 async fn lookup_fills_a_draft_and_caches_per_address() {
-    let link = "https://www.redfin.com/AZ/Mesa/1234-E-Main-St-85201/home/987";
     let sale = mesa_sale(MESA_ADDRESS);
     let service = service(&sale, &FakeStore::with(Vec::new()));
-    let draft = service.lookup(link).await.unwrap();
+    let draft = service.lookup(MESA_ADDRESS).await.unwrap();
     assert_eq!(draft.market, "PHX");
     assert_eq!(
         (draft.price, draft.bedrooms, draft.rent_estimate),
         (412_500, 3, 2450)
     );
-    assert_eq!(draft.listing_url, link);
-    assert_eq!(draft.listing_site, "Redfin");
+    assert_eq!(draft.listing_url, ZILLOW_LINK);
+    assert_eq!(draft.listing_site, "Zillow");
     assert_eq!(draft.title, "1234 E Main St");
-    service.lookup(link).await.unwrap();
+    service.lookup(MESA_ADDRESS).await.unwrap();
     let state = sale.0.lock().unwrap();
     assert_eq!((state.lookup_calls, state.rent_calls), (1, 1));
 }
@@ -298,8 +297,7 @@ async fn lookup_errors_without_a_geocoder() {
     assert!(matches!(unavailable, Err(ListingError::LookupUnavailable)));
 }
 
-const ZILLOW_LINK: &str =
-    "https://www.zillow.com/homedetails/1234-E-Main-St-Mesa-AZ-85201/12345_zpid/";
+const ZILLOW_LINK: &str = "https://www.zillow.com/homes/1234-E-Main-St,-Mesa,-AZ-85201_rb/";
 const ZILLOW_ADDRESS: &str = "1234 E Main St Mesa, AZ 85201";
 
 fn zillow_service() -> Service {
@@ -311,7 +309,7 @@ async fn lookup_carries_the_photo_from_the_listing_page() {
     let images = FakePages::photo(Some("https://photos.zillowstatic.com/fp/abc-p_e.jpg"));
     let draft = zillow_service()
         .with_page_reader(images.clone())
-        .lookup(ZILLOW_LINK)
+        .lookup(ZILLOW_ADDRESS)
         .await
         .unwrap();
     assert_eq!(Some(draft.image_url), images.image());
@@ -322,7 +320,7 @@ async fn lookup_carries_the_photo_from_the_listing_page() {
 async fn lookup_without_a_photo_still_succeeds() {
     let draft = zillow_service()
         .with_page_reader(FakePages::photo(None))
-        .lookup(ZILLOW_LINK)
+        .lookup(ZILLOW_ADDRESS)
         .await
         .unwrap();
     assert_eq!(draft.image_url, "");
@@ -335,7 +333,7 @@ async fn lookup_prefers_the_mls_photo_over_the_page() {
     let draft = zillow_service()
         .with_page_reader(pages.clone())
         .with_photos(mls.clone())
-        .lookup(ZILLOW_LINK)
+        .lookup(ZILLOW_ADDRESS)
         .await
         .unwrap();
     assert_eq!(Some(draft.image_url), mls.image);
@@ -349,7 +347,7 @@ async fn lookup_falls_back_to_the_page_when_the_mls_has_no_photo() {
     let draft = zillow_service()
         .with_page_reader(pages.clone())
         .with_photos(FakeImages::new(None))
-        .lookup(ZILLOW_LINK)
+        .lookup(ZILLOW_ADDRESS)
         .await
         .unwrap();
     assert_eq!(Some(draft.image_url), pages.image());
@@ -362,7 +360,7 @@ async fn lookup_uses_the_mirrored_photo_and_keeps_the_source_when_mirroring_fail
     let draft = zillow_service()
         .with_page_reader(FakePages::photo(Some(source)))
         .with_photo_mirror(stored.clone())
-        .lookup(ZILLOW_LINK)
+        .lookup(ZILLOW_ADDRESS)
         .await
         .unwrap();
     assert_eq!(Some(draft.image_url), stored.image);
@@ -371,7 +369,7 @@ async fn lookup_uses_the_mirrored_photo_and_keeps_the_source_when_mirroring_fail
     let draft = zillow_service()
         .with_page_reader(FakePages::photo(Some(source)))
         .with_photo_mirror(FakeImages::new(None))
-        .lookup(ZILLOW_LINK)
+        .lookup(ZILLOW_ADDRESS)
         .await
         .unwrap();
     assert_eq!(draft.image_url, source);
@@ -409,10 +407,10 @@ async fn lookup_falls_back_to_the_geocoder() {
 
     geocoded(None).lookup(MESA_ADDRESS).await.unwrap();
 
-    let link = "https://www.redfin.com/AZ/Mesa/1234-E-Main-St-85201/home/987";
-    let draft = geocoded(Some(failing_sale())).lookup(link).await.unwrap();
-    assert_eq!(draft.listing_url, link);
-    assert_eq!(draft.listing_site, "Redfin");
+    let linked = geocoded(Some(failing_sale()))
+        .lookup("https://www.redfin.com/AZ/Mesa/1234-E-Main-St-85201/home/987")
+        .await;
+    assert!(matches!(linked, Err(ListingError::Invalid(_))));
 }
 
 #[tokio::test]
@@ -578,7 +576,7 @@ async fn lookup_takes_price_and_details_from_the_listing_page() {
     }));
     let draft = zillow_service()
         .with_page_reader(pages)
-        .lookup(ZILLOW_LINK)
+        .lookup(ZILLOW_ADDRESS)
         .await
         .unwrap();
     assert_eq!(
@@ -596,10 +594,10 @@ async fn lookup_takes_price_and_details_from_the_listing_page() {
 
 #[tokio::test]
 async fn lookup_keeps_the_source_details_when_the_page_is_blocked() {
-    let plain = zillow_service().lookup(ZILLOW_LINK).await.unwrap();
+    let plain = zillow_service().lookup(ZILLOW_ADDRESS).await.unwrap();
     let blocked = zillow_service()
         .with_page_reader(FakePages::new(None))
-        .lookup(ZILLOW_LINK)
+        .lookup(ZILLOW_ADDRESS)
         .await
         .unwrap();
     assert_eq!(blocked, plain);

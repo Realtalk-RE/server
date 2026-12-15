@@ -1,5 +1,5 @@
 use super::url as go_url;
-use super::{ListingError, PROPERTY_TYPES, invalid, upper};
+use super::{ListingError, PROPERTY_TYPES, invalid};
 
 const LISTING_URL_MAX_LENGTH: usize = 2048;
 
@@ -55,98 +55,12 @@ pub fn normalize_address(address: &str) -> String {
         .join(" ")
 }
 
-pub fn address_from_query(query: &str) -> Result<(String, String), ListingError> {
-    let mut query = query.to_string();
-    if query
-        .get(..7)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("http://"))
-    {
-        query = format!("https://{}", &query[7..]);
+pub fn address_from_query(query: &str) -> Result<String, ListingError> {
+    let lower = query.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        return Err(invalid("type the address instead of a link"));
     }
-    if !query
-        .get(..8)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"))
-    {
-        return Ok((query, String::new()));
-    }
-    check_listing_url(&query)?;
-    let path = go_url::parse(&query).unwrap_or_default().path;
-    let address = address_from_listing_path(&site_name(&query), &path);
-    if address.is_empty() {
-        return Err(invalid(
-            "we couldn't read an address from that link, type the address instead",
-        ));
-    }
-    Ok((address, query))
-}
-
-fn address_from_listing_path(site: &str, path: &str) -> String {
-    let segments: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
-    match site {
-        "Zillow" => zillow_address(&segments),
-        "Redfin" => redfin_address(&segments),
-        "Realtor.com" => realtor_address(&segments),
-        _ => None,
-    }
-    .unwrap_or_default()
-}
-
-fn zillow_address(segments: &[&str]) -> Option<String> {
-    let words: Vec<&str> = segment_after(segments, "homedetails").split('-').collect();
-    if words.len() < 4 {
-        return None;
-    }
-    let [street @ .., state, zip] = words.as_slice() else {
-        return None;
-    };
-    (is_zip_code(zip) && state.len() == 2)
-        .then(|| format!("{}, {} {zip}", street.join(" "), upper(state)))
-}
-
-fn redfin_address(segments: &[&str]) -> Option<String> {
-    if segments.len() < 4 || segments[0].len() != 2 {
-        return None;
-    }
-    let state = upper(segments[0]);
-    let city = segments[1].replace('-', " ");
-    let words: Vec<&str> = segments[2].split('-').collect();
-    let (zip, street_words) = words.split_last()?;
-    if words.len() < 2 || !is_zip_code(zip) {
-        return None;
-    }
-    let mut street = street_words.join(" ");
-    if let Some(unit) = segments[3].strip_prefix("unit-") {
-        street.push_str(" Unit ");
-        street.push_str(&upper(unit));
-    }
-    Some(format!("{street}, {city}, {state} {zip}"))
-}
-
-fn realtor_address(segments: &[&str]) -> Option<String> {
-    let parts: Vec<&str> = segment_after(segments, "realestateandhomes-detail")
-        .split('_')
-        .collect();
-    if parts.len() < 4 || parts[2].len() != 2 || !is_zip_code(parts[3]) {
-        return None;
-    }
-    let street = parts[0].replace('-', " ");
-    let city = parts[1].replace('-', " ");
-    Some(format!(
-        "{street}, {city}, {} {}",
-        upper(parts[2]),
-        parts[3]
-    ))
-}
-
-fn segment_after<'a>(segments: &[&'a str], marker: &str) -> &'a str {
-    segments
-        .windows(2)
-        .find(|pair| pair[0] == marker)
-        .map_or("", |pair| pair[1])
-}
-
-fn is_zip_code(value: &str) -> bool {
-    value.len() == 5 && value.bytes().all(|byte| byte.is_ascii_digit())
+    Ok(query.to_string())
 }
 
 pub fn member_property_type(rentcast_type: &str) -> String {
@@ -211,47 +125,16 @@ mod tests {
     }
 
     #[test]
-    fn reads_addresses_from_listing_links() {
-        for (link, want) in [
-            (
-                "https://www.zillow.com/homedetails/1234-E-Main-St-Mesa-AZ-85201/12345_zpid/",
-                "1234 E Main St Mesa, AZ 85201",
-            ),
-            (
-                "https://www.redfin.com/AZ/Mesa/1234-E-Main-St-85201/home/987",
-                "1234 E Main St, Mesa, AZ 85201",
-            ),
-            (
-                "https://www.redfin.com/TX/Austin/500-Congress-Ave-78701/unit-4b/home/1",
-                "500 Congress Ave Unit 4B, Austin, TX 78701",
-            ),
-            (
-                "https://www.realtor.com/realestateandhomes-detail/1234-E-Main-St_Mesa_AZ_85201_M12345-67890",
-                "1234 E Main St, Mesa, AZ 85201",
-            ),
-            (
-                "http://zillow.com/homedetails/9-Elm-Ct-Las-Vegas-NV-89101/1_zpid/",
-                "9 Elm Ct Las Vegas, NV 89101",
-            ),
-        ] {
-            let (address, listing_url) = address_from_query(link).unwrap();
-            assert_eq!(address, want, "{link}");
-            assert!(listing_url.starts_with("https://"));
-        }
-    }
-
-    #[test]
     fn keeps_a_typed_address() {
-        let (address, listing_url) = address_from_query("12 Main St, Mesa, AZ 85201").unwrap();
+        let address = address_from_query("12 Main St, Mesa, AZ 85201").unwrap();
         assert_eq!(address, "12 Main St, Mesa, AZ 85201");
-        assert_eq!(listing_url, "");
     }
 
     #[test]
-    fn unreadable_links_ask_for_the_address() {
+    fn links_ask_for_the_address() {
         for link in [
-            "https://www.zillow.com/b/some-building/",
-            "https://broker.example.com/listing/42",
+            "https://www.zillow.com/homedetails/1234-E-Main-St-Mesa-AZ-85201/12345_zpid/",
+            "HTTP://broker.example.com/listing/42",
         ] {
             assert!(matches!(
                 address_from_query(link),

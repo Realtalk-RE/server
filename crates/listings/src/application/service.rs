@@ -480,9 +480,9 @@ impl UseCases for Service {
     async fn lookup(&self, query: &str) -> Result<PropertyDraft, ListingError> {
         let query = query.trim();
         if query.is_empty() || query.len() > LOOKUP_QUERY_MAX_BYTES {
-            return Err(invalid("paste a listing link or type an address"));
+            return Err(invalid("type an address"));
         }
-        let (address, mut listing_url) = address_from_query(query)?;
+        let address = address_from_query(query)?;
         let found = self.locate(&address).await?;
         let Some(market) = market_near(found.latitude, found.longitude) else {
             return Err(invalid(format!(
@@ -490,9 +490,7 @@ impl UseCases for Service {
                 covered_market_names()
             )));
         };
-        if listing_url.is_empty() {
-            listing_url = found.listing_url.clone();
-        }
+        let listing_url = found.listing_url.clone();
         let page = self.page_facts(&listing_url).await;
         let image_url = self.listing_image(page.image_url, &found).await;
         let property_type = if page.property_type.is_empty() {
