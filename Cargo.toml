@@ -56,8 +56,10 @@ rt-guides = { path = "crates/guides" }
 rt-market = { path = "crates/market" }
 rt-portfolio = { path = "crates/portfolio" }
 rt-dealpolls = { path = "crates/dealpolls" }
+rt-deals = { path = "crates/deals" }
 rt-indexvotes = { path = "crates/indexvotes" }
 rt-wishlist = { path = "crates/wishlist" }
+rt-traffic = { path = "crates/traffic" }
 rt-member = { path = "crates/member" }
 rt-squad = { path = "crates/squad" }
 rt-landlord = { path = "crates/landlord" }

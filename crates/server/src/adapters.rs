@@ -21,6 +21,13 @@ impl rt_metering::EditorCheck for SharedEditors {
     }
 }
 
+#[async_trait]
+impl rt_traffic::Admins for SharedEditors {
+    async fn allowed(&self, viewer: &Viewer) -> bool {
+        EditorCheck::allowed(self.0.as_ref(), viewer).await
+    }
+}
+
 pub struct ListingPhotoMirror(pub ImageMirror);
 
 #[async_trait]

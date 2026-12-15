@@ -53,6 +53,7 @@ pub fn build(pool: PgPool, auth: Arc<AuthService>, clerk: &ClerkConfig) -> anyho
     mount_payments(&mut groups, &pool, &articles.editors, &origins)?;
     mount_articles(&mut groups, &articles);
     mount_community(&mut groups, &pool, directory);
+    mount_traffic(&mut groups, &pool, &articles.editors);
     let values = mount_market(&mut groups, &mut background)?;
     mount_property(&mut groups, &pool, &articles, values)?;
     mount_media(&mut groups, &pool)?;
@@ -244,6 +245,16 @@ fn mount_community(
     add(&mut groups.required_auth, rt_squad::routes(squad));
 }
 
+fn mount_traffic(groups: &mut RouteGroups, pool: &PgPool, editors: &Arc<rt_articles::Editors>) {
+    let traffic = Arc::new(rt_traffic::HttpHandler::new(Arc::new(
+        rt_traffic::TrafficService::new(
+            Arc::new(rt_traffic::PostgresTrafficStore::new(pool.clone())),
+            Arc::new(SharedEditors(editors.clone())),
+        ),
+    )));
+    add(&mut groups.optional_auth, rt_traffic::routes(traffic));
+}
+
 fn mount_market(
     groups: &mut RouteGroups,
     background: &mut Vec<BackgroundTask>,
@@ -335,6 +346,10 @@ fn mount_property(
         rt_portfolio::public_routes(portfolio.clone()),
     );
     add(&mut groups.required_auth, rt_portfolio::routes(portfolio));
+    let deals = Arc::new(rt_deals::HttpHandler::new(Arc::new(
+        rt_deals::Service::new(Arc::new(rt_deals::PostgresStore::new(pool.clone()))),
+    )));
+    add(&mut groups.required_auth, rt_deals::routes(deals));
     Ok(())
 }
 

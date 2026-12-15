@@ -2637,6 +2637,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "rt-deals"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "axum",
+ "chrono",
+ "rt-core",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "tower",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "rt-dev"
 version = "0.1.0"
 dependencies = [
@@ -2996,6 +3015,7 @@ dependencies = [
  "rt-auth",
  "rt-core",
  "rt-dealpolls",
+ "rt-deals",
  "rt-editormcp",
  "rt-forums",
  "rt-geo",
@@ -3013,6 +3033,7 @@ dependencies = [
  "rt-podcasts",
  "rt-portfolio",
  "rt-squad",
+ "rt-traffic",
  "rt-uploads",
  "rt-wishlist",
  "serde_json",
@@ -3026,6 +3047,25 @@ dependencies = [
 
 [[package]]
 name = "rt-squad"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "axum",
+ "chrono",
+ "rt-core",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "tower",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "rt-traffic"
 version = "0.1.0"
 dependencies = [
  "anyhow",

@@ -23,6 +23,9 @@ const REQUIRED: &[(&str, &str)] = &[
     ("PUT", "/api/v1/deal-polls/{x}/reason"),
     ("DELETE", "/api/v1/deal-polls/{x}/vote"),
     ("PUT", "/api/v1/deal-polls/{x}/vote"),
+    ("GET", "/api/v1/deals"),
+    ("DELETE", "/api/v1/deals/{x}"),
+    ("PUT", "/api/v1/deals/{x}"),
     ("POST", "/api/v1/episodes/{x}/replies"),
     ("DELETE", "/api/v1/index-votes/{x}"),
     ("PUT", "/api/v1/index-votes/{x}"),
@@ -104,6 +107,8 @@ const OPTIONAL: &[(&str, &str)] = &[
     ("GET", "/api/v1/profiles/{x}"),
     ("GET", "/api/v1/profiles/{x}/followers"),
     ("GET", "/api/v1/profiles/{x}/following"),
+    ("GET", "/api/v1/traffic/summary"),
+    ("POST", "/api/v1/traffic/visit"),
 ];
 
 const OPEN: &[(&str, &str)] = &[
