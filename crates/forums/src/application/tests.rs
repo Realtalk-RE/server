@@ -429,6 +429,114 @@ async fn bio_limit_counts_characters() {
     }
 }
 
+async fn save_with_link(network: &str, link: &str) -> Outcome<Profile> {
+    let store = StoreStub::with(Recorded::default());
+    let mut input = ProfileInput {
+        handle: "dana".into(),
+        ..ProfileInput::default()
+    };
+    let value = Some(link.to_string());
+    match network {
+        "instagram" => input.instagram = value,
+        "linkedin" => input.linkedin = value,
+        "x" => input.x = value,
+        "youtube" => input.youtube = value,
+        _ => input.website = value,
+    }
+    service(&store).save_profile(Uuid::new_v4(), input).await
+}
+
+#[tokio::test]
+async fn social_links_accept_https_links_on_their_own_network() {
+    let accepted = [
+        ("instagram", "https://instagram.com/dana"),
+        ("instagram", "https://www.instagram.com/dana/"),
+        ("linkedin", "https://www.linkedin.com/in/dana-morales"),
+        ("x", "https://x.com/dana"),
+        ("x", "https://twitter.com/dana"),
+        ("youtube", "https://youtube.com/@dana"),
+        ("youtube", "https://youtu.be/abc123"),
+        ("youtube", "https://m.youtube.com/@dana"),
+        ("website", "https://danamorales.example/about"),
+    ];
+    for (network, link) in accepted {
+        let profile = save_with_link(network, link).await.unwrap();
+        let saved = match network {
+            "instagram" => profile.instagram,
+            "linkedin" => profile.linkedin,
+            "x" => profile.x,
+            "youtube" => profile.youtube,
+            _ => profile.website,
+        };
+        assert_eq!(saved, link, "{network} {link}");
+    }
+}
+
+#[tokio::test]
+async fn social_links_reject_other_hosts_and_schemes() {
+    let rejected = [
+        ("instagram", "http://instagram.com/dana"),
+        ("instagram", "https://twitter.com/dana"),
+        ("instagram", "https://notinstagram.com/dana"),
+        ("instagram", "https://instagram.com.evil.example/dana"),
+        ("instagram", "https://instagram.com@evil.example/dana"),
+        ("instagram", "https://instagram.com:8443/dana"),
+        ("instagram", "instagram.com/dana"),
+        ("instagram", "@dana"),
+        ("linkedin", "https://youtube.com/@dana"),
+        ("x", "https://x.com/da na"),
+        ("youtube", "javascript:alert(1)"),
+        ("website", "http://danamorales.example"),
+        ("website", "https://"),
+        ("website", "https://localhost"),
+        ("website", "ftp://danamorales.example"),
+    ];
+    for (network, link) in rejected {
+        let result = save_with_link(network, link).await;
+        assert!(
+            matches!(result, Err(ForumError::InvalidProfile(_))),
+            "{network} {link}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn social_link_limit_counts_characters() {
+    let padding = "é".repeat(MAX_SOCIAL_LINK_RUNES);
+    let long = format!("https://danamorales.example/{padding}");
+    let result = save_with_link("website", &long).await;
+    assert!(matches!(result, Err(ForumError::InvalidProfile(_))));
+    let exact = format!(
+        "https://danamorales.example/{}",
+        "a".repeat(MAX_SOCIAL_LINK_RUNES - "https://danamorales.example/".len())
+    );
+    assert!(save_with_link("website", &exact).await.is_ok());
+}
+
+#[tokio::test]
+async fn social_links_are_kept_when_omitted_and_cleared_when_empty() {
+    let store = StoreStub::with(Recorded {
+        profile: Profile {
+            handle: "dana".into(),
+            instagram: "https://instagram.com/dana".into(),
+            website: "https://danamorales.example".into(),
+            ..Profile::default()
+        },
+        ..Recorded::default()
+    });
+    let forum = service(&store);
+    let input = ProfileInput {
+        handle: "dana".into(),
+        x: Some("  https://x.com/dana  ".into()),
+        website: Some("   ".into()),
+        ..ProfileInput::default()
+    };
+    let profile = forum.save_profile(Uuid::new_v4(), input).await.unwrap();
+    assert_eq!(profile.instagram, "https://instagram.com/dana");
+    assert_eq!(profile.x, "https://x.com/dana");
+    assert_eq!(profile.website, "");
+}
+
 #[tokio::test]
 async fn feed_query_and_limits() {
     let store = StoreStub::with(Recorded::default());

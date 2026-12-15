@@ -6,10 +6,10 @@ use uuid::Uuid;
 use super::{
     ArticlePostsQuery, ArticleSort, CATEGORY_FIXERS, CATEGORY_LAND, CATEGORY_MULTIFAMILY,
     CATEGORY_SHORT_TERM, CATEGORY_SINGLE_FAMILY, CalculationEmbed, EMBED_CALCULATION,
-    EMBED_PROPERTY, Embed, FeedQuery, ForumError, NewPoll, NewPost, PollOptionRecord, PollRecord,
-    Post, PostEdit, PostRecord, Profile, ProfileTab, PropertyEmbed, REACTION_BEAR, REACTION_BULL,
-    REACTION_LIKE, SENTIMENT_DOWN, SENTIMENT_NONE, SENTIMENT_UP, lowercase, quote, url,
-    valid_default_avatar,
+    EMBED_PROPERTY, Embed, FeedQuery, ForumError, MAX_SOCIAL_LINK_RUNES, NewPoll, NewPost,
+    PollOptionRecord, PollRecord, Post, PostEdit, PostRecord, Profile, ProfileTab, PropertyEmbed,
+    REACTION_BEAR, REACTION_BULL, REACTION_LIKE, SENTIMENT_DOWN, SENTIMENT_NONE, SENTIMENT_UP,
+    lowercase, quote, url, valid_default_avatar,
 };
 
 pub const MAX_BODY_RUNES: usize = 2000;
@@ -126,6 +126,74 @@ pub fn kept_or_cleaned(
         )));
     }
     Ok(clean)
+}
+
+pub fn kept_or_social_link(
+    next: Option<&str>,
+    current: String,
+    network: &str,
+) -> Result<String, ForumError> {
+    let Some(next) = next else {
+        return Ok(current);
+    };
+    let link = next.trim();
+    if link.is_empty() {
+        return Ok(String::new());
+    }
+    if valid_social_link(network, link) {
+        return Ok(link.to_string());
+    }
+    Err(ForumError::invalid_profile(social_link_message(network)))
+}
+
+fn social_link_message(network: &str) -> String {
+    match social_hosts(network) {
+        Some(domains) => format!(
+            "{network} must be an https link on {}",
+            domains.join(" or ")
+        ),
+        None => format!("{network} must be an https URL"),
+    }
+}
+
+fn social_hosts(network: &str) -> Option<&'static [&'static str]> {
+    match network {
+        "instagram" => Some(&["instagram.com"]),
+        "linkedin" => Some(&["linkedin.com"]),
+        "x" => Some(&["x.com", "twitter.com"]),
+        "youtube" => Some(&["youtube.com", "youtu.be"]),
+        _ => None,
+    }
+}
+
+fn valid_social_link(network: &str, link: &str) -> bool {
+    if runes(link) > MAX_SOCIAL_LINK_RUNES || link.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let Some(parsed) = url::parse(link) else {
+        return false;
+    };
+    if parsed.scheme != "https" || parsed.host.is_empty() {
+        return false;
+    }
+    let authority = link.split_once("//").map_or("", |(_, rest)| rest);
+    let authority = authority.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains('@') {
+        return false;
+    }
+    let Ok(host) = String::from_utf8(parsed.host) else {
+        return false;
+    };
+    let host = lowercase(&host);
+    if host.contains(':') || host.starts_with('.') || host.ends_with('.') {
+        return false;
+    }
+    match social_hosts(network) {
+        Some(domains) => domains
+            .iter()
+            .any(|domain| host == *domain || host.ends_with(&format!(".{domain}"))),
+        None => host.contains('.'),
+    }
 }
 
 pub fn validate_profile_input(

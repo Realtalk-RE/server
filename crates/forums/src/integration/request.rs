@@ -30,6 +30,11 @@ pub(crate) struct ProfileRequest {
     display_name: Option<String>,
     bio: Option<String>,
     location: Option<String>,
+    instagram: Option<String>,
+    linkedin: Option<String>,
+    x: Option<String>,
+    youtube: Option<String>,
+    website: Option<String>,
 }
 
 impl Request for ProfileRequest {
@@ -39,6 +44,11 @@ impl Request for ProfileRequest {
         ("display_name", Shape::Scalar),
         ("bio", Shape::Scalar),
         ("location", Shape::Scalar),
+        ("instagram", Shape::Scalar),
+        ("linkedin", Shape::Scalar),
+        ("x", Shape::Scalar),
+        ("youtube", Shape::Scalar),
+        ("website", Shape::Scalar),
     ]);
 }
 
@@ -50,6 +60,11 @@ impl From<ProfileRequest> for ProfileInput {
             display_name: request.display_name,
             bio: request.bio,
             location: request.location,
+            instagram: request.instagram,
+            linkedin: request.linkedin,
+            x: request.x,
+            youtube: request.youtube,
+            website: request.website,
         }
     }
 }

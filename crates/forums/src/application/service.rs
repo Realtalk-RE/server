@@ -164,6 +164,15 @@ impl ForumUseCases for ForumService {
             MAX_LOCATION_RUNES,
             "location",
         )?;
+        profile.instagram =
+            kept_or_social_link(input.instagram.as_deref(), current.instagram, "instagram")?;
+        profile.linkedin =
+            kept_or_social_link(input.linkedin.as_deref(), current.linkedin, "linkedin")?;
+        profile.x = kept_or_social_link(input.x.as_deref(), current.x, "x")?;
+        profile.youtube =
+            kept_or_social_link(input.youtube.as_deref(), current.youtube, "youtube")?;
+        profile.website =
+            kept_or_social_link(input.website.as_deref(), current.website, "website")?;
         self.store.upsert_profile(&profile).await?;
         Ok(profile)
     }

@@ -12,6 +12,16 @@ pub(crate) struct ProfileView {
     display_name: String,
     bio: String,
     location: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    instagram: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    linkedin: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    x: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    youtube: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    website: String,
     banner_url: String,
 }
 
@@ -31,6 +41,11 @@ impl From<Profile> for ProfileView {
             display_name: profile.display_name,
             bio: profile.bio,
             location: profile.location,
+            instagram: profile.instagram,
+            linkedin: profile.linkedin,
+            x: profile.x,
+            youtube: profile.youtube,
+            website: profile.website,
         }
     }
 }
@@ -42,6 +57,16 @@ pub(crate) struct PublicProfileView {
     display_name: String,
     bio: String,
     location: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    instagram: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    linkedin: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    x: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    youtube: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    website: String,
     #[serde(serialize_with = "serialize_time")]
     joined_at: DateTime<Utc>,
     posts: i64,
@@ -57,6 +82,11 @@ impl From<PublicProfile> for PublicProfileView {
             display_name: profile.display_name,
             bio: profile.bio,
             location: profile.location,
+            instagram: profile.instagram,
+            linkedin: profile.linkedin,
+            x: profile.x,
+            youtube: profile.youtube,
+            website: profile.website,
             joined_at: profile.joined_at,
             posts: profile.posts,
         }

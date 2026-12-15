@@ -273,7 +273,8 @@ impl PostgresForumStore {
         let mut tx = self.user_tx(account_id).await?;
         let row = sqlx::query(
             "SELECT handle, avatar_url, display_name, bio, location,
-			        COALESCE((SELECT extract(epoch FROM b.updated_at)::bigint FROM app.profile_banners b WHERE b.profile_id = app.profiles.id), 0)
+			        COALESCE((SELECT extract(epoch FROM b.updated_at)::bigint FROM app.profile_banners b WHERE b.profile_id = app.profiles.id), 0),
+			        COALESCE(instagram, ''), COALESCE(linkedin, ''), COALESCE(x, ''), COALESCE(youtube, ''), COALESCE(website, '')
 			 FROM app.profiles WHERE id = $1",
         )
         .bind(account_id)
@@ -290,6 +291,11 @@ impl PostgresForumStore {
             bio: row.try_get(3)?,
             location: row.try_get(4)?,
             banner_version: row.try_get(5)?,
+            instagram: row.try_get(6)?,
+            linkedin: row.try_get(7)?,
+            x: row.try_get(8)?,
+            youtube: row.try_get(9)?,
+            website: row.try_get(10)?,
         };
         tx.commit().await?;
         Ok(Some(profile))
@@ -303,7 +309,8 @@ impl PostgresForumStore {
         let row = sqlx::query(
             "SELECT pr.handle, pr.avatar_url, pr.display_name, pr.bio, pr.location, pr.created_at,
 			        (SELECT count(*) FROM app.posts p WHERE p.author_id = pr.id AND p.parent_id IS NULL AND p.article_id IS NULL AND p.episode_id IS NULL),
-			        COALESCE((SELECT extract(epoch FROM b.updated_at)::bigint FROM app.profile_banners b WHERE b.profile_id = pr.id), 0)
+			        COALESCE((SELECT extract(epoch FROM b.updated_at)::bigint FROM app.profile_banners b WHERE b.profile_id = pr.id), 0),
+			        COALESCE(pr.instagram, ''), COALESCE(pr.linkedin, ''), COALESCE(pr.x, ''), COALESCE(pr.youtube, ''), COALESCE(pr.website, '')
 			 FROM app.profiles pr WHERE pr.handle = $1",
         )
         .bind(handle)
@@ -321,6 +328,11 @@ impl PostgresForumStore {
             joined_at: row.try_get(5)?,
             posts: row.try_get(6)?,
             banner_version: row.try_get(7)?,
+            instagram: row.try_get(8)?,
+            linkedin: row.try_get(9)?,
+            x: row.try_get(10)?,
+            youtube: row.try_get(11)?,
+            website: row.try_get(12)?,
         };
         tx.commit().await?;
         Ok(Some(profile))
@@ -608,10 +620,13 @@ impl ForumStore for PostgresForumStore {
 
     async fn upsert_profile(&self, profile: &Profile) -> Result<(), ForumError> {
         let query = sqlx::query(
-            "INSERT INTO app.profiles (id, handle, avatar_url, display_name, bio, location) VALUES ($1, $2, $3, $4, $5, $6)
+            "INSERT INTO app.profiles (id, handle, avatar_url, display_name, bio, location, instagram, linkedin, x, youtube, website)
+			 VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''))
 			 ON CONFLICT (id) DO UPDATE
 			 SET handle = EXCLUDED.handle, avatar_url = EXCLUDED.avatar_url,
 			     display_name = EXCLUDED.display_name, bio = EXCLUDED.bio, location = EXCLUDED.location,
+			     instagram = EXCLUDED.instagram, linkedin = EXCLUDED.linkedin, x = EXCLUDED.x,
+			     youtube = EXCLUDED.youtube, website = EXCLUDED.website,
 			     updated_at = now()",
         )
         .bind(profile.account_id)
@@ -619,7 +634,12 @@ impl ForumStore for PostgresForumStore {
         .bind(profile.avatar_url.as_str())
         .bind(profile.display_name.as_str())
         .bind(profile.bio.as_str())
-        .bind(profile.location.as_str());
+        .bind(profile.location.as_str())
+        .bind(profile.instagram.as_str())
+        .bind(profile.linkedin.as_str())
+        .bind(profile.x.as_str())
+        .bind(profile.youtube.as_str())
+        .bind(profile.website.as_str());
         handle_write(
             "upsert profile",
             self.write(profile.account_id, query).await,

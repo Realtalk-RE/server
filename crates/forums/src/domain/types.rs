@@ -58,6 +58,7 @@ pub const MAX_BANNER_BYTES: usize = 1 << 20;
 pub const MAX_DISPLAY_NAME_RUNES: usize = 50;
 pub const MAX_BIO_RUNES: usize = 160;
 pub const MAX_LOCATION_RUNES: usize = 40;
+pub const MAX_SOCIAL_LINK_RUNES: usize = 200;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Profile {
@@ -67,6 +68,11 @@ pub struct Profile {
     pub display_name: String,
     pub bio: String,
     pub location: String,
+    pub instagram: String,
+    pub linkedin: String,
+    pub x: String,
+    pub youtube: String,
+    pub website: String,
     pub banner_version: i64,
 }
 
@@ -84,6 +90,11 @@ pub struct ProfileInput {
     pub display_name: Option<String>,
     pub bio: Option<String>,
     pub location: Option<String>,
+    pub instagram: Option<String>,
+    pub linkedin: Option<String>,
+    pub x: Option<String>,
+    pub youtube: Option<String>,
+    pub website: Option<String>,
 }
 
 fn go_float<S: Serializer>(value: &f64, serializer: S) -> Result<S::Ok, S::Error> {
@@ -272,6 +283,11 @@ pub struct PublicProfile {
     pub display_name: String,
     pub bio: String,
     pub location: String,
+    pub instagram: String,
+    pub linkedin: String,
+    pub x: String,
+    pub youtube: String,
+    pub website: String,
     pub joined_at: DateTime<Utc>,
     pub posts: i64,
     pub banner_version: i64,

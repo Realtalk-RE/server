@@ -538,6 +538,8 @@ async fn public_profile_is_public() {
     assert_eq!(body["profile"]["handle"], "dana_doors");
     assert_eq!(body["profile"]["posts"], 1);
     assert_eq!(body["profile"]["banner_url"], "");
+    assert!(body["profile"].get("instagram").is_none());
+    assert!(body["profile"].get("website").is_none());
     assert_eq!(body["posts"][0]["mine"], false);
     stub.state().failure = Some(Failure::NotFound);
     let response = send(&stub, None, Method::GET, target, Body::empty()).await;
