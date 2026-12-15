@@ -9,8 +9,8 @@ use uuid::Uuid;
 pub use rt_market::SeriesSource as ValueSeries;
 
 use crate::domain::{
-    Input, PortfolioError, Property, PublicDoor, SOURCE_MEMBER, Summary, public_door_limit,
-    summarize,
+    Input, Location, MAX_TOWN_HOMES, PortfolioError, Property, PublicDoor, PublicTown,
+    SOURCE_MEMBER, Summary, TownVisibility, public_door_limit, summarize,
 };
 
 pub type IdGenerator = Arc<dyn Fn() -> Uuid + Send + Sync>;
@@ -22,6 +22,19 @@ pub trait PortfolioStore: Send + Sync {
     async fn update(&self, owner: Uuid, property: &Property) -> anyhow::Result<bool>;
     async fn delete(&self, owner: Uuid, id: Uuid) -> anyhow::Result<bool>;
     async fn set_public(&self, owner: Uuid, id: Uuid, public: bool) -> anyhow::Result<bool>;
+    async fn set_location(
+        &self,
+        owner: Uuid,
+        id: Uuid,
+        location: Option<Location>,
+    ) -> anyhow::Result<bool>;
+    async fn town_visibility(&self, owner: Uuid) -> anyhow::Result<Option<TownVisibility>>;
+    async fn set_town_visibility(
+        &self,
+        owner: Uuid,
+        visibility: Option<TownVisibility>,
+    ) -> anyhow::Result<()>;
+    async fn public_town(&self, handle: &str, limit: i64) -> anyhow::Result<Option<PublicTown>>;
     async fn public_by_id(&self, id: Uuid) -> anyhow::Result<Option<PublicDoor>>;
     async fn public_by_handle(&self, handle: &str, limit: i64) -> anyhow::Result<Vec<PublicDoor>>;
 }
@@ -120,6 +133,41 @@ impl Service {
             return Err(PortfolioError::NotFound);
         }
         Ok(())
+    }
+
+    pub async fn set_location(
+        &self,
+        owner: Uuid,
+        id: Uuid,
+        location: Option<Location>,
+    ) -> Result<(), PortfolioError> {
+        if !self.store.set_location(owner, id, location).await? {
+            return Err(PortfolioError::NotFound);
+        }
+        Ok(())
+    }
+
+    pub async fn town_visibility(
+        &self,
+        owner: Uuid,
+    ) -> Result<Option<TownVisibility>, PortfolioError> {
+        Ok(self.store.town_visibility(owner).await?)
+    }
+
+    pub async fn set_town_visibility(
+        &self,
+        owner: Uuid,
+        visibility: Option<TownVisibility>,
+    ) -> Result<(), PortfolioError> {
+        Ok(self.store.set_town_visibility(owner, visibility).await?)
+    }
+
+    pub async fn public_town(&self, handle: &str) -> Result<PublicTown, PortfolioError> {
+        self.store
+            .public_town(handle, MAX_TOWN_HOMES)
+            .await?
+            .map(PublicTown::disclosed)
+            .ok_or(PortfolioError::NotFound)
     }
 
     pub async fn public_door(&self, id: Uuid) -> Result<PublicDoor, PortfolioError> {

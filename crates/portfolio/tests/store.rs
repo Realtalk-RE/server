@@ -68,12 +68,14 @@ async fn sharing_exposes_only_public_doors_without_the_address() {
     let owner = support::account(&database.pool).await;
     let stranger = support::account(&database.pool).await;
     let handle = format!("owner_{}", &Uuid::new_v4().simple().to_string()[..8]);
+    let mut tx = rt_core::db::user_tx(&database.pool, owner).await.unwrap();
     sqlx::query("INSERT INTO app.profiles (id, handle) VALUES ($1, $2)")
         .bind(owner)
         .bind(&handle)
-        .execute(&database.pool)
+        .execute(&mut *tx)
         .await
         .unwrap();
+    tx.commit().await.unwrap();
     let now = Utc::now();
     let property = Property {
         id: Uuid::new_v4(),
@@ -113,4 +115,101 @@ async fn sharing_exposes_only_public_doors_without_the_address() {
 
     assert!(store.set_public(owner, property.id, false).await.unwrap());
     assert!(store.public_by_id(property.id).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn town_sharing_exposes_homes_only_while_shared() {
+    let Some(database) = support::database().await else {
+        return;
+    };
+    let store = PostgresStore::new(database.pool.clone());
+    let owner = support::account(&database.pool).await;
+    let stranger = support::account(&database.pool).await;
+    let handle = format!("town_{}", &Uuid::new_v4().simple().to_string()[..8]);
+    let mut tx = rt_core::db::user_tx(&database.pool, owner).await.unwrap();
+    sqlx::query("INSERT INTO app.profiles (id, handle) VALUES ($1, $2)")
+        .bind(owner)
+        .bind(&handle)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let now = Utc::now();
+    let property = Property {
+        id: Uuid::new_v4(),
+        input: Input {
+            name: "Mesa duplex".into(),
+            address: "1 Main St".into(),
+            city: "Mesa".into(),
+            market: "PHX".into(),
+            property_type: "duplex".into(),
+            units: 2,
+            ..Input::default()
+        },
+        created_at: now,
+        updated_at: now,
+        ..Property::default()
+    };
+    store.create(owner, &property).await.unwrap();
+    let spot = Location::new(33.4152, -111.8315).unwrap();
+
+    assert!(
+        !store
+            .set_location(stranger, property.id, Some(spot))
+            .await
+            .unwrap()
+    );
+    assert!(
+        store
+            .set_location(owner, property.id, Some(spot))
+            .await
+            .unwrap()
+    );
+    assert_eq!(store.list(owner).await.unwrap()[0].location(), Some(spot));
+
+    let mut renamed = property.clone();
+    renamed.input.name = "Mesa duplex B".into();
+    assert!(store.update(owner, &renamed).await.unwrap());
+    assert_eq!(store.list(owner).await.unwrap()[0].location(), Some(spot));
+    renamed.input.address = "2 Main St".into();
+    assert!(store.update(owner, &renamed).await.unwrap());
+    assert_eq!(store.list(owner).await.unwrap()[0].location(), None);
+    assert!(
+        store
+            .set_location(owner, property.id, Some(spot))
+            .await
+            .unwrap()
+    );
+
+    assert!(store.public_town(&handle, 10).await.unwrap().is_none());
+    assert_eq!(store.town_visibility(owner).await.unwrap(), None);
+
+    store
+        .set_town_visibility(owner, Some(TownVisibility::Exact))
+        .await
+        .unwrap();
+    store
+        .set_town_visibility(owner, Some(TownVisibility::Area))
+        .await
+        .unwrap();
+    assert_eq!(
+        store.town_visibility(owner).await.unwrap(),
+        Some(TownVisibility::Area)
+    );
+    let town = store.public_town(&handle, 10).await.unwrap().unwrap();
+    assert_eq!(town.visibility, TownVisibility::Area);
+    assert_eq!(town.homes.len(), 1);
+    assert_eq!(town.homes[0].location, Some(spot));
+    assert!(store.public_by_id(property.id).await.unwrap().is_none());
+
+    store.set_town_visibility(owner, None).await.unwrap();
+    assert!(store.public_town(&handle, 10).await.unwrap().is_none());
+}
+
+#[test]
+fn area_visibility_blurs_to_about_a_kilometre() {
+    let spot = Location::new(33.42551, -111.94003).unwrap().blurred();
+    assert_eq!((spot.latitude, spot.longitude), (33.43, -111.94));
+    assert!(Location::new(91.0, 0.0).is_err());
+    assert!(Location::new(f64::NAN, 0.0).is_err());
 }

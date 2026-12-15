@@ -57,6 +57,8 @@ pub struct Property {
     pub updated_at: DateTime<Utc>,
     pub value_as_of: Option<NaiveDate>,
     pub is_public: bool,
+    pub latitude: Option<f64>,
+    pub longitude: Option<f64>,
     pub estimated_value: i64,
     pub value_source: &'static str,
     pub history: Vec<HistoryPoint>,

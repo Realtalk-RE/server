@@ -19,7 +19,7 @@ use crate::domain::*;
 type Rows = HashMap<Uuid, Vec<Property>>;
 
 #[derive(Default)]
-struct MemoryStore(Mutex<Rows>);
+struct MemoryStore(Mutex<Rows>, Mutex<Option<TownVisibility>>);
 
 #[async_trait]
 impl PortfolioStore for MemoryStore {
@@ -65,6 +65,63 @@ impl PortfolioStore for MemoryStore {
             .iter_mut()
             .find(|row| row.id == id);
         Ok(row.map(|row| row.is_public = public).is_some())
+    }
+
+    async fn set_location(
+        &self,
+        owner: Uuid,
+        id: Uuid,
+        location: Option<Location>,
+    ) -> anyhow::Result<bool> {
+        let mut rows = self.0.lock().unwrap();
+        let row = rows
+            .entry(owner)
+            .or_default()
+            .iter_mut()
+            .find(|row| row.id == id);
+        Ok(row
+            .map(|row| {
+                row.latitude = location.map(|spot| spot.latitude);
+                row.longitude = location.map(|spot| spot.longitude);
+            })
+            .is_some())
+    }
+
+    async fn town_visibility(&self, _owner: Uuid) -> anyhow::Result<Option<TownVisibility>> {
+        Ok(*self.1.lock().unwrap())
+    }
+
+    async fn set_town_visibility(
+        &self,
+        _owner: Uuid,
+        visibility: Option<TownVisibility>,
+    ) -> anyhow::Result<()> {
+        *self.1.lock().unwrap() = visibility;
+        Ok(())
+    }
+
+    async fn public_town(&self, handle: &str, limit: i64) -> anyhow::Result<Option<PublicTown>> {
+        let Some(visibility) = *self.1.lock().unwrap() else {
+            return Ok(None);
+        };
+        let rows = self.0.lock().unwrap();
+        Ok(Some(PublicTown {
+            handle: handle.to_string(),
+            visibility,
+            homes: rows
+                .values()
+                .flatten()
+                .take(usize::try_from(limit)?)
+                .map(|property| TownHome {
+                    id: property.id,
+                    name: property.input.name.clone(),
+                    market: property.input.market.clone(),
+                    property_type: property.input.property_type.clone(),
+                    units: property.input.units,
+                    location: property.location(),
+                })
+                .collect(),
+        }))
     }
 
     async fn public_by_id(&self, id: Uuid) -> anyhow::Result<Option<PublicDoor>> {
@@ -431,7 +488,7 @@ async fn http_add_then_list_returns_totals() {
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(
         body,
-        "{\"property\":{\"id\":\"00000000-0000-0000-0000-000000000007\",\"name\":\"Mesa ranch\",\"address\":\"\",\"city\":\"Mesa\",\"market\":\"PHX\",\"type\":\"single-family\",\"units\":1,\"purchase_price\":380000,\"current_value\":0,\"loan_balance\":290000,\"monthly_rent\":2100,\"monthly_mortgage\":1500,\"monthly_expenses\":300,\"purchased_on\":\"\",\"monthly_cash_flow\":300,\"value\":380000,\"equity\":90000,\"updated_at\":\"2026-11-16T00:00:00Z\",\"value_as_of\":\"\",\"value_source\":\"\",\"is_public\":false,\"history\":[]}}\n"
+        "{\"property\":{\"id\":\"00000000-0000-0000-0000-000000000007\",\"name\":\"Mesa ranch\",\"address\":\"\",\"city\":\"Mesa\",\"market\":\"PHX\",\"type\":\"single-family\",\"units\":1,\"purchase_price\":380000,\"current_value\":0,\"loan_balance\":290000,\"monthly_rent\":2100,\"monthly_mortgage\":1500,\"monthly_expenses\":300,\"purchased_on\":\"\",\"monthly_cash_flow\":300,\"value\":380000,\"equity\":90000,\"updated_at\":\"2026-11-16T00:00:00Z\",\"value_as_of\":\"\",\"value_source\":\"\",\"is_public\":false,\"latitude\":null,\"longitude\":null,\"history\":[]}}\n"
     );
     let (status, body) = send(&app, owner, Method::GET, "/api/v1/portfolio", "", "").await;
     assert_eq!(status, StatusCode::OK);
@@ -664,6 +721,130 @@ async fn http_only_the_owner_can_share_a_door() {
         &share,
         "application/json",
         r#"{"public":"yes"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn town_is_private_until_shared_and_area_hides_names_and_blurs_spots() {
+    let owner = Uuid::new_v4();
+    let app = app(memory_service());
+    let (status, _) = send(&app, None, Method::GET, "/api/v1/profiles/ann/town", "", "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (_, created) = send(
+        &app,
+        Some(owner),
+        Method::POST,
+        "/api/v1/portfolio",
+        "application/json",
+        r#"{"name":"Tempe duplex","city":"Tempe","market":"PHX","type":"duplex","units":2}"#,
+    )
+    .await;
+    let id = serde_json::from_str::<Value>(&created).unwrap()["property"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (status, _) = send(
+        &app,
+        Some(owner),
+        Method::PUT,
+        &format!("/api/v1/portfolio/{id}/location"),
+        "application/json",
+        r#"{"latitude":33.42551,"longitude":-111.94003}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (status, _) = send(
+        &app,
+        Some(owner),
+        Method::PUT,
+        "/api/v1/portfolio/town",
+        "application/json",
+        r#"{"visibility":"area"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, mine) = send(
+        &app,
+        Some(owner),
+        Method::GET,
+        "/api/v1/portfolio/town",
+        "",
+        "",
+    )
+    .await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&mine).unwrap(),
+        json!({"visibility": "area"})
+    );
+
+    let (status, body) = send(&app, None, Method::GET, "/api/v1/profiles/ann/town", "", "").await;
+    assert_eq!(status, StatusCode::OK);
+    let town: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(town["visibility"], "area");
+    assert_eq!(town["homes"][0]["name"], "");
+    assert_eq!(town["homes"][0]["latitude"], 33.43);
+    assert_eq!(town["homes"][0]["longitude"], -111.94);
+    assert!(town["homes"][0].get("monthly_rent").is_none());
+
+    send(
+        &app,
+        Some(owner),
+        Method::PUT,
+        "/api/v1/portfolio/town",
+        "application/json",
+        r#"{"visibility":"exact"}"#,
+    )
+    .await;
+    let (_, body) = send(&app, None, Method::GET, "/api/v1/profiles/ann/town", "", "").await;
+    let town: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(town["homes"][0]["name"], "Tempe duplex");
+    assert_eq!(town["homes"][0]["latitude"], 33.42551);
+
+    send(
+        &app,
+        Some(owner),
+        Method::PUT,
+        "/api/v1/portfolio/town",
+        "application/json",
+        r#"{"visibility":null}"#,
+    )
+    .await;
+    let (status, _) = send(&app, None, Method::GET, "/api/v1/profiles/ann/town", "", "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn location_and_visibility_reject_bad_input() {
+    let owner = Uuid::new_v4();
+    let app = app(memory_service());
+    let id = Uuid::new_v4();
+    for body in [
+        r#"{"latitude":91,"longitude":0}"#,
+        r#"{"latitude":10}"#,
+        r#"{"latitude":10,"longitude":0,"extra":1}"#,
+    ] {
+        let (status, _) = send(
+            &app,
+            Some(owner),
+            Method::PUT,
+            &format!("/api/v1/portfolio/{id}/location"),
+            "application/json",
+            body,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    let (status, _) = send(
+        &app,
+        Some(owner),
+        Method::PUT,
+        "/api/v1/portfolio/town",
+        "application/json",
+        r#"{"visibility":"world"}"#,
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);

@@ -15,7 +15,9 @@ use uuid::Uuid;
 
 use super::decode::{InputView, read_input};
 use crate::application::Service;
-use crate::domain::{Input, PortfolioError, Property, PublicDoor, Summary};
+use crate::domain::{
+    Input, Location, PortfolioError, Property, PublicDoor, PublicTown, Summary, TownVisibility,
+};
 
 pub struct HttpHandler {
     portfolio: Arc<Service>,
@@ -32,6 +34,8 @@ pub fn routes(handler: Arc<HttpHandler>) -> Router {
         .route("/api/v1/portfolio", get(list).post(add))
         .route("/api/v1/portfolio/{id}", put(edit).delete(remove))
         .route("/api/v1/portfolio/{id}/public", put(share))
+        .route("/api/v1/portfolio/{id}/location", put(locate))
+        .route("/api/v1/portfolio/town", get(town).put(share_town))
         .with_state(handler)
 }
 
@@ -42,6 +46,7 @@ pub fn public_routes(handler: Arc<HttpHandler>) -> Router {
             "/api/v1/profiles/{handle}/doors",
             get(public_doors_by_handle),
         )
+        .route("/api/v1/profiles/{handle}/town", get(public_town))
         .with_state(handler)
 }
 
@@ -51,6 +56,38 @@ const MAX_SHARE_BYTES: usize = 256;
 #[serde(deny_unknown_fields)]
 struct ShareBody {
     public: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LocationBody {
+    latitude: Option<f64>,
+    longitude: Option<f64>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct TownBody {
+    visibility: Option<String>,
+}
+
+#[derive(Serialize)]
+struct TownHomeView {
+    id: String,
+    name: String,
+    market: String,
+    #[serde(rename = "type")]
+    property_type: String,
+    units: i64,
+    latitude: Option<f64>,
+    longitude: Option<f64>,
+}
+
+#[derive(Serialize)]
+struct PublicTownView {
+    handle: String,
+    visibility: &'static str,
+    homes: Vec<TownHomeView>,
 }
 
 #[derive(Serialize)]
@@ -93,6 +130,8 @@ struct PropertyView {
     value_as_of: String,
     value_source: &'static str,
     is_public: bool,
+    latitude: Option<f64>,
+    longitude: Option<f64>,
     history: Vec<HistoryView>,
 }
 
@@ -194,6 +233,8 @@ fn property_view(property: Property) -> PropertyView {
         value_as_of: property.value_as_of.map(format_date).unwrap_or_default(),
         value_source: property.value_source,
         is_public: property.is_public,
+        latitude: property.latitude,
+        longitude: property.longitude,
         history: property
             .history
             .into_iter()
@@ -414,5 +455,121 @@ async fn public_doors_by_handle(
             },
         )),
         Err(error) => failure("public doors", error),
+    }
+}
+
+fn public_town_view(town: PublicTown) -> PublicTownView {
+    PublicTownView {
+        handle: town.handle,
+        visibility: town.visibility.as_str(),
+        homes: town
+            .homes
+            .into_iter()
+            .map(|home| TownHomeView {
+                id: home.id.to_string(),
+                name: home.name,
+                market: home.market,
+                property_type: home.property_type,
+                units: home.units,
+                latitude: home.location.map(|spot| spot.latitude),
+                longitude: home.location.map(|spot| spot.longitude),
+            })
+            .collect(),
+    }
+}
+
+async fn locate(
+    State(handler): State<Arc<HttpHandler>>,
+    viewer: Viewer,
+    path: Result<Path<String>, PathRejection>,
+    body: Body,
+) -> Response {
+    let Some(owner) = viewer.user_id() else {
+        return unauthenticated();
+    };
+    let Some(id) = property_id(path) else {
+        return not_found();
+    };
+    let spot: LocationBody = match web::read_json(body, MAX_SHARE_BYTES).await {
+        Ok(spot) => spot,
+        Err(error) => return web::error(StatusCode::BAD_REQUEST, &error.to_string()),
+    };
+    let location = match (spot.latitude, spot.longitude) {
+        (Some(latitude), Some(longitude)) => match Location::new(latitude, longitude) {
+            Ok(location) => Some(location),
+            Err(error) => return failure("locate", error),
+        },
+        (None, None) => None,
+        _ => {
+            return web::error(
+                StatusCode::BAD_REQUEST,
+                "latitude and longitude must be sent together",
+            );
+        }
+    };
+    match handler.portfolio.set_location(owner, id, location).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => failure("locate", error),
+    }
+}
+
+async fn town(State(handler): State<Arc<HttpHandler>>, viewer: Viewer) -> Response {
+    let Some(owner) = viewer.user_id() else {
+        return unauthenticated();
+    };
+    match handler.portfolio.town_visibility(owner).await {
+        Ok(visibility) => {
+            let mut response = web::json(
+                StatusCode::OK,
+                &TownBody {
+                    visibility: visibility.map(|visibility| visibility.as_str().to_string()),
+                },
+            );
+            response
+                .headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response
+        }
+        Err(error) => failure("town", error),
+    }
+}
+
+async fn share_town(
+    State(handler): State<Arc<HttpHandler>>,
+    viewer: Viewer,
+    body: Body,
+) -> Response {
+    let Some(owner) = viewer.user_id() else {
+        return unauthenticated();
+    };
+    let town: TownBody = match web::read_json(body, MAX_SHARE_BYTES).await {
+        Ok(town) => town,
+        Err(error) => return web::error(StatusCode::BAD_REQUEST, &error.to_string()),
+    };
+    let visibility = match town.visibility.as_deref().map(TownVisibility::parse) {
+        Some(Ok(visibility)) => Some(visibility),
+        Some(Err(error)) => return failure("share town", error),
+        None => None,
+    };
+    match handler
+        .portfolio
+        .set_town_visibility(owner, visibility)
+        .await
+    {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => failure("share town", error),
+    }
+}
+
+async fn public_town(
+    State(handler): State<Arc<HttpHandler>>,
+    path: Result<Path<String>, PathRejection>,
+) -> Response {
+    let Ok(Path(handle)) = path else {
+        return not_found();
+    };
+    match handler.portfolio.public_town(&handle).await {
+        Ok(town) => cached(web::json(StatusCode::OK, &public_town_view(town))),
+        Err(error) => failure("public town", error),
     }
 }
