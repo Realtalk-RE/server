@@ -44,6 +44,8 @@ struct Recorded {
     more: bool,
     body: String,
     handle: String,
+    role: String,
+    market: String,
 }
 
 #[derive(Default)]
@@ -244,6 +246,8 @@ impl ForumUseCases for Stub {
         &self,
         viewer: Option<Uuid>,
         text: &str,
+        role: &str,
+        market: &str,
         limit: i64,
         offset: i64,
     ) -> Outcome<(Vec<Member>, bool)> {
@@ -251,6 +255,8 @@ impl ForumUseCases for Stub {
             let mut state = self.state();
             state.viewer = viewer;
             state.body = text.into();
+            state.role = role.into();
+            state.market = market.into();
             state.limit = limit;
             state.offset = offset;
             (vec![sample_member()], state.more)
@@ -316,6 +322,8 @@ fn sample_member() -> Member {
         followers: 12,
         following: 4,
         is_following: true,
+        role: "agent".into(),
+        market: "PHX".into(),
     }
 }
 
@@ -674,6 +682,8 @@ async fn people_search_returns_member_cards() {
                 "followers": 12,
                 "following": 4,
                 "is_following": true,
+                "role": "agent",
+                "market": "PHX",
             }],
         })
     );
@@ -682,6 +692,24 @@ async fn people_search_returns_member_cards() {
         assert_eq!(state.viewer, Some(viewer));
         assert_eq!(state.body, "dana d");
         assert_eq!((state.limit, state.offset), (5, 10));
+        assert_eq!((state.role.as_str(), state.market.as_str()), ("", ""));
+    }
+
+    let filtered = send(
+        &stub,
+        None,
+        Method::GET,
+        "/api/v1/people?role=agent&market=PHX",
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(filtered.status(), StatusCode::OK);
+    {
+        let state = stub.state();
+        assert_eq!(
+            (state.role.as_str(), state.market.as_str()),
+            ("agent", "PHX")
+        );
     }
 
     let anonymous = send(&stub, None, Method::GET, "/api/v1/people", Body::empty()).await;

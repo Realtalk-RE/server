@@ -80,7 +80,8 @@ macro_rules! member_columns {
 		SELECT pr.handle, pr.avatar_url, pr.display_name, pr.bio,
 		       (SELECT count(*) FROM app.follows f WHERE f.followee_id = pr.id),
 		       (SELECT count(*) FROM app.follows f WHERE f.follower_id = pr.id),
-		       EXISTS (SELECT 1 FROM app.follows f WHERE f.follower_id = $1::uuid AND f.followee_id = pr.id)"
+		       EXISTS (SELECT 1 FROM app.follows f WHERE f.follower_id = $1::uuid AND f.followee_id = pr.id),
+		       COALESCE(pro.role, ''), COALESCE(pro.market, '')"
     };
 }
 
@@ -93,6 +94,7 @@ macro_rules! follow_list {
 			 JOIN app.profiles pr ON pr.id = fl.",
             $listed,
             "
+			 LEFT JOIN app.pros pro ON pro.id = pr.id
 			 WHERE fl.",
             $listing,
             " = (SELECT id FROM app.profiles WHERE handle = $2)
@@ -662,6 +664,8 @@ fn scan_member(row: &PgRow) -> Result<Member, sqlx::Error> {
         followers: row.try_get(4)?,
         following: row.try_get(5)?,
         is_following: row.try_get(6)?,
+        role: row.try_get(7)?,
+        market: row.try_get(8)?,
     })
 }
 
@@ -1069,9 +1073,12 @@ impl ForumStore for PostgresForumStore {
             member_columns!(),
             "
 			 FROM app.profiles pr
-			 WHERE $2::text = ''
-			    OR strpos(lower(pr.handle), lower($2::text)) > 0
-			    OR strpos(lower(pr.display_name), lower($2::text)) > 0
+			 LEFT JOIN app.pros pro ON pro.id = pr.id
+			 WHERE ($2::text = ''
+			        OR strpos(lower(pr.handle), lower($2::text)) > 0
+			        OR strpos(lower(pr.display_name), lower($2::text)) > 0)
+			   AND ($5::text = '' OR pro.role = $5::text)
+			   AND ($6::text = '' OR pro.market = $6::text)
 			 ORDER BY (strpos(lower(pr.handle), lower($2::text)) = 1
 			           OR strpos(lower(pr.display_name), lower($2::text)) = 1) DESC,
 			          5 DESC, pr.handle
@@ -1080,7 +1087,9 @@ impl ForumStore for PostgresForumStore {
         .bind(viewer)
         .bind(query.text)
         .bind(query.limit)
-        .bind(query.offset);
+        .bind(query.offset)
+        .bind(query.role)
+        .bind(query.market);
         member_list_read(
             "list people",
             self.read_members(viewer, None, statement).await,

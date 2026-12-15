@@ -27,6 +27,8 @@ pub const MAX_LIST_LIMIT: i64 = 100;
 pub const DEFAULT_PEOPLE_LIMIT: i64 = 20;
 pub const MAX_PEOPLE_LIMIT: i64 = 50;
 pub const MAX_PEOPLE_SEARCH_RUNES: usize = 50;
+pub const PEOPLE_ROLES: [&str; 4] = ["agent", "lender", "contractor", "manager"];
+pub const PEOPLE_MARKETS: [&str; 5] = ["PHX", "AUS", "DFW", "IND", "LAS"];
 pub const MAX_ARTICLE_OFFSET: i64 = 10000;
 pub const MAX_EPISODE_ID_LENGTH: usize = 200;
 pub const HANDLE_ATTEMPTS: usize = 8;
@@ -306,8 +308,26 @@ fn check_offset(offset: i64) -> Result<(), ForumError> {
     )))
 }
 
+fn people_filter(
+    name: &str,
+    raw: &str,
+    allowed: &[&str],
+    normalize: fn(&str) -> String,
+) -> Result<String, ForumError> {
+    let value = normalize(raw.trim());
+    if value.is_empty() || allowed.contains(&value.as_str()) {
+        return Ok(value);
+    }
+    Err(ForumError::invalid_query(format!(
+        "{name} must be one of {}",
+        allowed.join(", ")
+    )))
+}
+
 pub fn validate_people_query(
     text: &str,
+    role: &str,
+    market: &str,
     limit: i64,
     offset: i64,
 ) -> Result<PeopleQuery, ForumError> {
@@ -317,9 +337,13 @@ pub fn validate_people_query(
             "search is at most {MAX_PEOPLE_SEARCH_RUNES} characters"
         )));
     }
+    let role = people_filter("role", role, &PEOPLE_ROLES, str::to_lowercase)?;
+    let market = people_filter("market", market, &PEOPLE_MARKETS, str::to_uppercase)?;
     check_offset(offset)?;
     Ok(PeopleQuery {
         text,
+        role,
+        market,
         limit: clamp_people_limit(limit),
         offset,
     })

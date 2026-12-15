@@ -108,6 +108,8 @@ pub(crate) struct MemberView {
     followers: i64,
     following: i64,
     is_following: bool,
+    role: String,
+    market: String,
 }
 
 impl From<Member> for MemberView {
@@ -120,6 +122,8 @@ impl From<Member> for MemberView {
             followers: member.followers,
             following: member.following,
             is_following: member.is_following,
+            role: member.role,
+            market: member.market,
         }
     }
 }

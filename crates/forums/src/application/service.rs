@@ -389,10 +389,12 @@ impl ForumUseCases for ForumService {
         &self,
         viewer: Option<Uuid>,
         text: &str,
+        role: &str,
+        market: &str,
         limit: i64,
         offset: i64,
     ) -> Outcome<(Vec<Member>, bool)> {
-        let query = validate_people_query(text, limit, offset)?;
+        let query = validate_people_query(text, role, market, limit, offset)?;
         let limit = query.limit;
         let page = PeopleQuery {
             limit: limit + 1,

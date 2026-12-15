@@ -305,6 +305,8 @@ pub struct Member {
     pub followers: i64,
     pub following: i64,
     pub is_following: bool,
+    pub role: String,
+    pub market: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -316,6 +318,8 @@ pub struct FollowState {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PeopleQuery {
     pub text: String,
+    pub role: String,
+    pub market: String,
     pub limit: i64,
     pub offset: i64,
 }

@@ -358,7 +358,14 @@ async fn people(State(handler): Handler, viewer: Viewer, query: RawQuery) -> Rep
     let offset = query.offset()?;
     let page = handler
         .forum
-        .people(viewer.user_id(), &query.get("q"), query.limit(), offset)
+        .people(
+            viewer.user_id(),
+            &query.get("q"),
+            &query.get("role"),
+            &query.get("market"),
+            query.limit(),
+            offset,
+        )
         .await
         .map_err(failed("search people"))?;
     Ok(web::json(StatusCode::OK, &PeopleBody::new(page)))

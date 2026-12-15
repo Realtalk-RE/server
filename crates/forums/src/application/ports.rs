@@ -153,6 +153,8 @@ pub trait ForumUseCases: Send + Sync {
         &self,
         viewer: Option<Uuid>,
         text: &str,
+        role: &str,
+        market: &str,
         limit: i64,
         offset: i64,
     ) -> Outcome<(Vec<Member>, bool)>;

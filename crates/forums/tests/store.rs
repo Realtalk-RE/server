@@ -669,7 +669,7 @@ async fn follows_end_to_end() {
     ));
 
     let (found, _) = service
-        .people(Some(ann), "FOLLOWCASE", 10, 0)
+        .people(Some(ann), "FOLLOWCASE", "", "", 10, 0)
         .await
         .unwrap();
     assert_eq!(handles(&found), [&ben_handle, &ann_handle, &cam_handle]);
@@ -677,12 +677,12 @@ async fn follows_end_to_end() {
     assert!(found[0].is_following);
     assert!(!found[2].is_following);
     let (found, _) = service
-        .people(None, &ben_handle[3..ben_handle.len() - 2], 10, 0)
+        .people(None, &ben_handle[3..ben_handle.len() - 2], "", "", 10, 0)
         .await
         .unwrap();
     assert_eq!(handles(&found), [&ben_handle]);
     assert!(!found[0].is_following);
-    let (everyone, _) = service.people(None, "", 50, 0).await.unwrap();
+    let (everyone, _) = service.people(None, "", "", "", 50, 0).await.unwrap();
     assert!(
         everyone
             .windows(2)
@@ -690,7 +690,7 @@ async fn follows_end_to_end() {
     );
     assert!(handles(&everyone).contains(&ben_handle.as_str()));
     let (none, more) = service
-        .people(None, "zzzz_no_such_member", 10, 0)
+        .people(None, "zzzz_no_such_member", "", "", 10, 0)
         .await
         .unwrap();
     assert!(none.is_empty() && !more);
@@ -737,4 +737,95 @@ async fn follows_end_to_end() {
         service.unfollow(ann, "nobody_by_this_name").await,
         Err(ForumError::NotFound)
     ));
+}
+
+async fn list_as_pro(pool: &PgPool, account: Uuid, role: &str, market: &str) {
+    let mut tx = user_tx(pool, account).await;
+    sqlx::query("INSERT INTO app.pros (id, role, name, market) VALUES ($1, $2, 'Listed Pro', $3)")
+        .bind(account)
+        .bind(role)
+        .bind(market)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn people_filter_by_listed_role_and_market() {
+    let Some(database) = support::database().await else {
+        return;
+    };
+    let pool = &database.pool;
+    let service = service(pool);
+    let (agent, lender, plain) = (
+        member(pool, &service, "procase").await,
+        member(pool, &service, "procase").await,
+        member(pool, &service, "procase").await,
+    );
+    list_as_pro(pool, agent, "agent", "PHX").await;
+    list_as_pro(pool, lender, "lender", "AUS").await;
+    let (agent_handle, lender_handle, plain_handle) = (
+        handle_of(&service, agent).await,
+        handle_of(&service, lender).await,
+        handle_of(&service, plain).await,
+    );
+
+    let (everyone, _) = service
+        .people(None, "procase", "", "", 50, 0)
+        .await
+        .unwrap();
+    let mut everyone_handles = handles(&everyone);
+    everyone_handles.sort_unstable();
+    let mut expected = [&agent_handle, &lender_handle, &plain_handle].map(String::as_str);
+    expected.sort_unstable();
+    assert_eq!(everyone_handles, expected);
+    let unlisted = everyone
+        .iter()
+        .find(|member| member.handle == plain_handle)
+        .unwrap();
+    assert_eq!((unlisted.role.as_str(), unlisted.market.as_str()), ("", ""));
+
+    let (agents, _) = service
+        .people(None, "procase", "agent", "", 50, 0)
+        .await
+        .unwrap();
+    assert_eq!(handles(&agents), [&agent_handle]);
+    assert_eq!(
+        (agents[0].role.as_str(), agents[0].market.as_str()),
+        ("agent", "PHX")
+    );
+
+    let (austin, _) = service
+        .people(None, "procase", "", "aus", 50, 0)
+        .await
+        .unwrap();
+    assert_eq!(handles(&austin), [&lender_handle]);
+
+    let (both, _) = service
+        .people(Some(agent), "procase", "AGENT", "PHX", 50, 0)
+        .await
+        .unwrap();
+    assert_eq!(handles(&both), [&agent_handle]);
+
+    let (mismatch, more) = service
+        .people(None, "procase", "agent", "AUS", 50, 0)
+        .await
+        .unwrap();
+    assert!(mismatch.is_empty() && !more);
+
+    let (by_text, _) = service
+        .people(None, &lender_handle, "lender", "", 50, 0)
+        .await
+        .unwrap();
+    assert_eq!(handles(&by_text), [&lender_handle]);
+    let (wrong_text, _) = service
+        .people(None, &plain_handle, "lender", "", 50, 0)
+        .await
+        .unwrap();
+    assert!(wrong_text.is_empty());
+
+    let (first, more) = service.people(None, "procase", "", "", 1, 0).await.unwrap();
+    assert_eq!(first.len(), 1);
+    assert!(more);
 }

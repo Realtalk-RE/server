@@ -916,7 +916,7 @@ async fn people_search_trims_the_text_caps_the_limit_and_reports_more() {
         ..Recorded::default()
     });
     let (page, more) = service(&store)
-        .people(None, "  Jane   Doe ", 0, 0)
+        .people(None, "  Jane   Doe ", "", "", 0, 0)
         .await
         .unwrap();
     assert_eq!(page.len(), 20);
@@ -926,10 +926,55 @@ async fn people_search_trims_the_text_caps_the_limit_and_reports_more() {
     assert_eq!(query.limit, 21);
 
     let store = StoreStub::with(Recorded::default());
-    service(&store).people(None, "", 9999, 5).await.unwrap();
+    service(&store)
+        .people(None, "", "", "", 9999, 5)
+        .await
+        .unwrap();
     let query = store.state().people_query.clone();
     assert_eq!(query.limit, MAX_PEOPLE_LIMIT + 1);
     assert_eq!(query.offset, 5);
+    assert_eq!((query.role.as_str(), query.market.as_str()), ("", ""));
+}
+
+#[tokio::test]
+async fn people_filters_are_normalized_and_passed_to_the_store() {
+    let store = StoreStub::with(Recorded::default());
+    service(&store)
+        .people(None, "", " Agent ", " phx ", 10, 0)
+        .await
+        .unwrap();
+    let query = store.state().people_query.clone();
+    assert_eq!(
+        (query.role.as_str(), query.market.as_str()),
+        ("agent", "PHX")
+    );
+
+    service(&store)
+        .people(None, "", "", "las", 10, 0)
+        .await
+        .unwrap();
+    let query = store.state().people_query.clone();
+    assert_eq!((query.role.as_str(), query.market.as_str()), ("", "LAS"));
+}
+
+#[tokio::test]
+async fn people_filters_reject_unknown_values() {
+    let store = StoreStub::with(Recorded::default());
+    let forum = service(&store);
+    for (role, market) in [
+        ("investor", ""),
+        ("", "NYC"),
+        ("agent", "XXX"),
+        ("agen", "PHX"),
+    ] {
+        assert!(
+            matches!(
+                forum.people(None, "", role, market, 10, 0).await,
+                Err(ForumError::InvalidQuery(_))
+            ),
+            "{role} {market}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -938,15 +983,17 @@ async fn people_search_rejects_long_text_and_bad_offsets() {
     let forum = service(&store);
     let long = "a".repeat(MAX_PEOPLE_SEARCH_RUNES + 1);
     assert!(matches!(
-        forum.people(None, &long, 10, 0).await,
+        forum.people(None, &long, "", "", 10, 0).await,
         Err(ForumError::InvalidQuery(_))
     ));
     assert!(matches!(
-        forum.people(None, "", 10, -1).await,
+        forum.people(None, "", "", "", 10, -1).await,
         Err(ForumError::InvalidQuery(_))
     ));
     assert!(matches!(
-        forum.people(None, "", 10, MAX_ARTICLE_OFFSET + 1).await,
+        forum
+            .people(None, "", "", "", 10, MAX_ARTICLE_OFFSET + 1)
+            .await,
         Err(ForumError::InvalidQuery(_))
     ));
 }
