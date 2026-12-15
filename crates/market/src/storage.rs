@@ -1,17 +1,34 @@
 use std::sync::LazyLock;
 
-use crate::application::SchoolDirectory;
+use crate::application::{CensusDirectory, PlaceDirectory, SchoolDirectory};
 use crate::domain::{
-    LayerPoint, ProfileText, ZipPoint, parse_school_points, parse_zip_points, validate_profiles,
+    CensusArea, LayerPoint, PlaceEntry, ProfileText, ZipPoint, parse_census_areas, parse_places,
+    parse_school_points, parse_zip_points, validate_profiles,
 };
 
 const PROFILES_JSON: &str = include_str!("../data/profiles.json");
 const ZIP_CENTROIDS_CSV: &str = include_str!("../data/zip_centroids.csv");
 const SCHOOLS_CSV: &str = include_str!("../data/schools.csv");
+const CENSUS_CSV: &str = include_str!("../data/census_areas.csv");
+const PLACES_CSV: &str = include_str!("../data/places.csv");
 
 static SCHOOL_POINTS: LazyLock<Vec<LayerPoint>> = LazyLock::new(|| {
     parse_school_points(SCHOOLS_CSV).unwrap_or_else(|error| {
         tracing::error!(%error, "Load schools");
+        Vec::new()
+    })
+});
+
+static CENSUS_AREAS: LazyLock<Vec<CensusArea>> = LazyLock::new(|| {
+    parse_census_areas(CENSUS_CSV).unwrap_or_else(|error| {
+        tracing::error!(%error, "Load census areas");
+        Vec::new()
+    })
+});
+
+static PLACES: LazyLock<Vec<PlaceEntry>> = LazyLock::new(|| {
+    parse_places(PLACES_CSV).unwrap_or_else(|error| {
+        tracing::error!(%error, "Load places");
         Vec::new()
     })
 });
@@ -33,6 +50,24 @@ pub struct EmbeddedSchools;
 impl SchoolDirectory for EmbeddedSchools {
     fn school_points(&self) -> &[LayerPoint] {
         &SCHOOL_POINTS
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EmbeddedCensus;
+
+impl CensusDirectory for EmbeddedCensus {
+    fn census_areas(&self) -> &[CensusArea] {
+        &CENSUS_AREAS
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EmbeddedPlaces;
+
+impl PlaceDirectory for EmbeddedPlaces {
+    fn places(&self) -> &[PlaceEntry] {
+        &PLACES
     }
 }
 
@@ -76,6 +111,28 @@ mod tests {
                 .count();
             assert!(near >= 2, "{code}");
         }
+    }
+
+    #[test]
+    fn census_areas_cover_the_country_and_summarize_a_circle_in_phoenix() {
+        let areas = EmbeddedCensus.census_areas();
+        assert!(areas.len() >= 60000);
+        let center = find_market("PHX").unwrap();
+        let summary =
+            crate::domain::summarize_area(areas, center.latitude, center.longitude, 1609.344)
+                .unwrap();
+        assert!(summary.people > 1000.0);
+        assert!(summary.people_per_acre > 0.5);
+        assert!(summary.median_rent.is_some());
+        assert!(summary.ages.iter().map(|a| a.percent).sum::<f64>() > 99.0);
+    }
+
+    #[test]
+    fn places_cover_the_country() {
+        let places = EmbeddedPlaces.places();
+        assert!(places.len() >= 30000);
+        let hits = crate::domain::search_places(places, "Austin, TX", 3);
+        assert_eq!(hits[0].state, "TX");
     }
 
     #[test]

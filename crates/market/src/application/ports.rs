@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 
 use crate::domain::{
-    CrimeAgency, FloodZone, LayerPoint, Market, MarketError, Point, RegionSeries, RegionTrend,
-    RentTrend,
+    CensusArea, CrimeAgency, FloodZone, LayerPoint, Market, MarketError, PlaceEntry, Point,
+    RegionSeries, RegionTrend, RentTrend,
 };
 
 pub type Clock = Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>;
@@ -45,4 +45,12 @@ pub trait CrimeSource: Send + Sync {
 
 pub trait SchoolDirectory: Send + Sync {
     fn school_points(&self) -> &[LayerPoint];
+}
+
+pub trait CensusDirectory: Send + Sync {
+    fn census_areas(&self) -> &[CensusArea];
+}
+
+pub trait PlaceDirectory: Send + Sync {
+    fn places(&self) -> &[PlaceEntry];
 }

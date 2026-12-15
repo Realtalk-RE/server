@@ -15,7 +15,8 @@ use tower::ServiceExt;
 use super::zillow::parse_wide;
 use super::*;
 use crate::application::{
-    LayerService, ProfileService, RentSource, RentTrender, SchoolDirectory, SeriesSource,
+    CensusDirectory, LayerService, PlaceDirectory, ProfileService, RentSource, RentTrender,
+    SchoolDirectory, SeriesSource,
 };
 use crate::domain::*;
 
@@ -825,4 +826,77 @@ async fn profiles_use_latest_months_and_year_over_year() {
         let (status, _, _) = send(&app, &format!("/api/v1/markets/{code}")).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{code}");
     }
+}
+
+struct Census(Vec<CensusArea>);
+
+impl CensusDirectory for Census {
+    fn census_areas(&self) -> &[CensusArea] {
+        &self.0
+    }
+}
+
+#[tokio::test]
+async fn area_route() {
+    let center = phoenix();
+    let tract = CensusArea {
+        latitude: center.latitude,
+        longitude: center.longitude,
+        land_sqm: 2_000_000.0,
+        people: 4000.0,
+        ages: [800.0, 1200.0, 1400.0, 600.0],
+        median_rent: Some(1500.0),
+        median_value: Some(400000.0),
+        median_income: Some(80000.0),
+        median_age: Some(35.0),
+        occupied: 1500.0,
+        renters: 900.0,
+        units: 1600.0,
+        vacant: 100.0,
+    };
+    let service = empty_service().with_census(Arc::new(Census(vec![tract])));
+    let app = layer_routes(service);
+    let base = format!(
+        "/api/v1/map/area?lat={}&lon={}",
+        center.latitude, center.longitude
+    );
+    let (status, headers, body) = send(&app, &format!("{base}&radius=800")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cache_control(&headers), "public, max-age=3600");
+    let body = parsed(&body);
+    assert_eq!(body["people"], 4000);
+    assert_eq!(body["median_rent"], 1500);
+    assert_eq!(body["renter_percent"], json!(60));
+    assert_eq!(body["ages"].as_array().unwrap().len(), 4);
+    assert_eq!(body["approximate"], false);
+
+    let (status, _, _) = send(&app, &format!("{base}&radius=50")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _, _) = send(&app, "/api/v1/map/area?lat=40&lon=-100&radius=800").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+struct Places(Vec<PlaceEntry>);
+
+impl PlaceDirectory for Places {
+    fn places(&self) -> &[PlaceEntry] {
+        &self.0
+    }
+}
+
+#[tokio::test]
+async fn places_route() {
+    let entries =
+        parse_places("name,state,latitude,longitude,land_sqm\nAustin,TX,30.2986,-97.7541,845\n")
+            .unwrap();
+    let service = empty_service().with_places(Arc::new(Places(entries)));
+    let app = layer_routes(service);
+    let (status, headers, body) = send(&app, "/api/v1/map/places?q=aus").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cache_control(&headers), "public, max-age=3600");
+    let body = parsed(&body);
+    assert_eq!(body["places"][0]["name"], "Austin");
+    assert_eq!(body["places"][0]["state"], "TX");
+    let (_, _, body) = send(&app, "/api/v1/map/places?q=zz").await;
+    assert!(parsed(&body)["places"].as_array().unwrap().is_empty());
 }

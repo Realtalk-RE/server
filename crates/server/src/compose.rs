@@ -275,6 +275,8 @@ fn mount_market(
         zip_values,
         Arc::new(rt_market::EmbeddedSchools),
     )
+    .with_census(Arc::new(rt_market::EmbeddedCensus))
+    .with_places(Arc::new(rt_market::EmbeddedPlaces))
     .with_flood(Arc::new(rt_market::FemaFloodSource::new("")));
     let crime_key = std::env::var("FBI_CRIME_API").unwrap_or_default();
     if !crime_key.is_empty() {

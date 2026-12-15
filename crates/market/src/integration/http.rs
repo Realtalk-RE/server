@@ -15,8 +15,9 @@ use serde_json::value::RawValue;
 
 use crate::application::{LayerService, ProfileService, RentTrender};
 use crate::domain::{
-    LAYER_AREA_METERS, LAYER_GRID, Layer, MarketError, Profile, RegionTrend, RentTrend,
-    VIEWPORT_DEFAULT_GRID, VIEWPORT_MAX_GRID, VIEWPORT_MAX_SPAN, VIEWPORT_MIN_GRID,
+    AREA_MAX_RADIUS, AREA_MIN_RADIUS, AreaSummary, CENSUS_SOURCE, CENSUS_SOURCE_URL,
+    LAYER_AREA_METERS, LAYER_GRID, Layer, MarketError, PLACE_QUERY_MAX, Profile, RegionTrend,
+    RentTrend, VIEWPORT_DEFAULT_GRID, VIEWPORT_MAX_GRID, VIEWPORT_MAX_SPAN, VIEWPORT_MIN_GRID,
     VIEWPORT_MIN_SPAN, parse_code,
 };
 
@@ -68,6 +69,8 @@ pub fn public_routes(
     let layer_routes = Router::new()
         .route("/api/v1/markets/{code}/layers", get(market_layers))
         .route("/api/v1/map/layers", get(viewport))
+        .route("/api/v1/map/area", get(area))
+        .route("/api/v1/map/places", get(places))
         .with_state(layers);
     let profile_routes = Router::new()
         .route("/api/v1/markets", get(list_profiles))
@@ -432,6 +435,116 @@ async fn viewport(State(handler): State<Arc<LayerHandler>>, RawQuery(query): Raw
         span_meters: GoFloat(span),
     };
     cached(web::json(StatusCode::OK, &view), policy)
+}
+
+#[derive(Serialize)]
+struct PlaceHit {
+    name: String,
+    state: String,
+    latitude: GoFloat,
+    longitude: GoFloat,
+}
+
+#[derive(Serialize)]
+struct PlacesView {
+    places: Vec<PlaceHit>,
+}
+
+async fn places(State(handler): State<Arc<LayerHandler>>, RawQuery(query): RawQuery) -> Response {
+    let text = query_value(query.as_deref(), "q");
+    if text.chars().count() > PLACE_QUERY_MAX {
+        return web::error(StatusCode::BAD_REQUEST, "q is too long");
+    }
+    let places = handler
+        .layers
+        .find_places(&text)
+        .into_iter()
+        .map(|place| PlaceHit {
+            name: place.name,
+            state: place.state,
+            latitude: GoFloat(place.latitude),
+            longitude: GoFloat(place.longitude),
+        })
+        .collect();
+    cached(
+        web::json(StatusCode::OK, &PlacesView { places }),
+        CACHE_HOUR,
+    )
+}
+
+#[derive(Serialize)]
+struct AgeView {
+    label: &'static str,
+    people: i64,
+    percent: GoFloat,
+}
+
+#[derive(Serialize)]
+struct AreaView {
+    people: i64,
+    people_per_acre: GoFloat,
+    median_rent: Option<i64>,
+    median_home_value: Option<i64>,
+    median_income: Option<i64>,
+    median_age: Option<GoFloat>,
+    renter_percent: Option<GoFloat>,
+    vacancy_percent: Option<GoFloat>,
+    ages: Vec<AgeView>,
+    tracts: usize,
+    approximate: bool,
+    source: &'static str,
+    source_url: &'static str,
+}
+
+fn rounded(value: Option<f64>) -> Option<i64> {
+    value.map(|v| v.round() as i64)
+}
+
+fn tenth(value: Option<f64>) -> Option<GoFloat> {
+    value.map(|v| GoFloat((v * 10.0).round() / 10.0))
+}
+
+fn area_view(summary: AreaSummary) -> AreaView {
+    AreaView {
+        people: summary.people.round() as i64,
+        people_per_acre: GoFloat((summary.people_per_acre * 10.0).round() / 10.0),
+        median_rent: rounded(summary.median_rent),
+        median_home_value: rounded(summary.median_value),
+        median_income: rounded(summary.median_income),
+        median_age: tenth(summary.median_age),
+        renter_percent: tenth(summary.renter_percent),
+        vacancy_percent: tenth(summary.vacancy_percent),
+        ages: summary
+            .ages
+            .into_iter()
+            .map(|age| AgeView {
+                label: age.label,
+                people: age.people.round() as i64,
+                percent: GoFloat((age.percent * 10.0).round() / 10.0),
+            })
+            .collect(),
+        tracts: summary.tracts,
+        approximate: summary.approximate,
+        source: CENSUS_SOURCE,
+        source_url: CENSUS_SOURCE_URL,
+    }
+}
+
+async fn area(State(handler): State<Arc<LayerHandler>>, RawQuery(query): RawQuery) -> Response {
+    let value = |name| query_value(query.as_deref(), name);
+    let latitude = parse_bounded(&value("lat"), -90.0, 90.0);
+    let longitude = parse_bounded(&value("lon"), -180.0, 180.0);
+    let radius = parse_bounded(&value("radius"), AREA_MIN_RADIUS, AREA_MAX_RADIUS);
+    let (Some(latitude), Some(longitude), Some(radius)) = (latitude, longitude, radius) else {
+        return web::error(
+            StatusCode::BAD_REQUEST,
+            "lat, lon and radius (meters, 100 to 8000) are required",
+        );
+    };
+    match handler.layers.area_summary(latitude, longitude, radius) {
+        Some(summary) => cached(web::json(StatusCode::OK, &area_view(summary)), CACHE_HOUR),
+        None => web::error(StatusCode::NOT_FOUND, "no census data near this place"),
+    }
 }
 
 #[derive(Serialize)]

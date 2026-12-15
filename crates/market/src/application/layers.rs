@@ -3,10 +3,12 @@ use std::time::Duration;
 
 use super::crime::CrimeStore;
 use super::flood::FloodStore;
-use super::{CrimeSource, FloodSource, RentSource, SchoolDirectory};
+use super::{
+    CensusDirectory, CrimeSource, FloodSource, PlaceDirectory, RentSource, SchoolDirectory,
+};
 use crate::domain::{
-    LAYER_DEFS, Layer, LayerData, Market, ZipPoint, build_indexes, build_layer, field_around,
-    school_layer,
+    AreaSummary, LAYER_DEFS, Layer, LayerData, Market, PLACE_SEARCH_LIMIT, PlaceEntry, ZipPoint,
+    build_indexes, build_layer, field_around, school_layer, search_places, summarize_area,
 };
 
 const LAYER_REFRESH: Duration = Duration::from_secs(12 * 60 * 60);
@@ -17,6 +19,8 @@ pub struct LayerService {
     rents: Arc<dyn RentSource>,
     values: Arc<dyn RentSource>,
     schools: Arc<dyn SchoolDirectory>,
+    census: Option<Arc<dyn CensusDirectory>>,
+    places: Option<Arc<dyn PlaceDirectory>>,
     pub(super) flood: Option<FloodStore>,
     pub(super) crime: Option<Arc<CrimeStore>>,
     data: RwLock<LayerData>,
@@ -34,10 +38,40 @@ impl LayerService {
             rents,
             values,
             schools,
+            census: None,
+            places: None,
             flood: None,
             crime: None,
             data: RwLock::default(),
         }
+    }
+
+    pub fn with_census(mut self, census: Arc<dyn CensusDirectory>) -> Self {
+        self.census = Some(census);
+        self
+    }
+
+    pub fn with_places(mut self, places: Arc<dyn PlaceDirectory>) -> Self {
+        self.places = Some(places);
+        self
+    }
+
+    pub fn find_places(&self, query: &str) -> Vec<PlaceEntry> {
+        self.places.as_ref().map_or_else(Vec::new, |places| {
+            search_places(places.places(), query, PLACE_SEARCH_LIMIT)
+                .into_iter()
+                .cloned()
+                .collect()
+        })
+    }
+
+    pub fn area_summary(&self, latitude: f64, longitude: f64, radius: f64) -> Option<AreaSummary> {
+        summarize_area(
+            self.census.as_ref()?.census_areas(),
+            latitude,
+            longitude,
+            radius,
+        )
     }
 
     pub fn with_flood(mut self, source: Arc<dyn FloodSource>) -> Self {
