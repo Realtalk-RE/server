@@ -555,3 +555,186 @@ async fn profile_banner_end_to_end() {
         Err(ForumError::NotFound)
     ));
 }
+
+fn handles(members: &[Member]) -> Vec<&str> {
+    members
+        .iter()
+        .map(|member| member.handle.as_str())
+        .collect()
+}
+
+#[tokio::test]
+async fn follows_end_to_end() {
+    let Some(database) = support::database().await else {
+        return;
+    };
+    let pool = &database.pool;
+    let service = service(pool);
+    let (ann, ben, cam) = (
+        member(pool, &service, "followcase").await,
+        member(pool, &service, "followcase").await,
+        member(pool, &service, "followcase").await,
+    );
+    let no_profile = newcomer(pool).await;
+    let (ann_handle, ben_handle, cam_handle) = (
+        handle_of(&service, ann).await,
+        handle_of(&service, ben).await,
+        handle_of(&service, cam).await,
+    );
+
+    let followed = service.follow(ann, &ben_handle).await.unwrap();
+    assert_eq!(
+        followed,
+        FollowState {
+            following: true,
+            followers: 1
+        }
+    );
+    assert_eq!(service.follow(ann, &ben_handle).await.unwrap(), followed);
+    let followed = service.follow(cam, &ben_handle).await.unwrap();
+    assert_eq!(followed.followers, 2);
+    service.follow(ben, &ann_handle).await.unwrap();
+
+    assert!(matches!(
+        service.follow(ann, &ann_handle).await,
+        Err(ForumError::SelfFollow)
+    ));
+    assert!(matches!(
+        service.unfollow(ann, &ann_handle).await,
+        Err(ForumError::SelfFollow)
+    ));
+    assert!(matches!(
+        service.follow(ann, "nobody_by_this_name").await,
+        Err(ForumError::NotFound)
+    ));
+    assert!(matches!(
+        service.follow(no_profile, &ben_handle).await,
+        Err(ForumError::ProfileMissing)
+    ));
+
+    let (profile, _) = service
+        .public_profile(Some(ann), &ben_handle, "", 10)
+        .await
+        .unwrap();
+    assert_eq!(
+        (profile.followers, profile.following, profile.is_following),
+        (2, 1, true)
+    );
+    let (profile, _) = service
+        .public_profile(None, &ben_handle, "", 10)
+        .await
+        .unwrap();
+    assert!(!profile.is_following);
+    let (profile, _) = service
+        .public_profile(Some(ben), &ben_handle, "", 10)
+        .await
+        .unwrap();
+    assert!(!profile.is_following);
+
+    let (followers, more) = service
+        .followers(Some(ann), &ben_handle, 10, 0)
+        .await
+        .unwrap();
+    assert_eq!(handles(&followers), [&cam_handle, &ann_handle]);
+    assert!(!more);
+    assert_eq!(
+        followers
+            .iter()
+            .map(|member| member.is_following)
+            .collect::<Vec<_>>(),
+        [false, false]
+    );
+    assert_eq!(followers[1].followers, 1);
+    assert_eq!(followers[1].following, 1);
+    let (first_page, more) = service.followers(None, &ben_handle, 1, 0).await.unwrap();
+    assert_eq!(handles(&first_page), [&cam_handle]);
+    assert!(more);
+    let (second_page, more) = service.followers(None, &ben_handle, 1, 1).await.unwrap();
+    assert_eq!(handles(&second_page), [&ann_handle]);
+    assert!(!more);
+
+    let (following, _) = service
+        .following(Some(cam), &ann_handle, 10, 0)
+        .await
+        .unwrap();
+    assert_eq!(handles(&following), [&ben_handle]);
+    assert!(following[0].is_following);
+    assert!(matches!(
+        service.followers(None, "nobody_by_this_name", 10, 0).await,
+        Err(ForumError::NotFound)
+    ));
+    assert!(matches!(
+        service.following(None, "nobody_by_this_name", 10, 0).await,
+        Err(ForumError::NotFound)
+    ));
+
+    let (found, _) = service
+        .people(Some(ann), "FOLLOWCASE", 10, 0)
+        .await
+        .unwrap();
+    assert_eq!(handles(&found), [&ben_handle, &ann_handle, &cam_handle]);
+    assert_eq!(found[0].followers, 2);
+    assert!(found[0].is_following);
+    assert!(!found[2].is_following);
+    let (found, _) = service
+        .people(None, &ben_handle[3..ben_handle.len() - 2], 10, 0)
+        .await
+        .unwrap();
+    assert_eq!(handles(&found), [&ben_handle]);
+    assert!(!found[0].is_following);
+    let (everyone, _) = service.people(None, "", 50, 0).await.unwrap();
+    assert!(
+        everyone
+            .windows(2)
+            .all(|pair| pair[0].followers >= pair[1].followers)
+    );
+    assert!(handles(&everyone).contains(&ben_handle.as_str()));
+    let (none, more) = service
+        .people(None, "zzzz_no_such_member", 10, 0)
+        .await
+        .unwrap();
+    assert!(none.is_empty() && !more);
+
+    let mut tx = user_tx(pool, cam).await;
+    let stolen = sqlx::query("DELETE FROM app.follows WHERE follower_id = $1")
+        .bind(ann)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(stolen.rows_affected(), 0);
+    let forged =
+        sqlx::query("INSERT INTO app.follows (id, follower_id, followee_id) VALUES ($1, $2, $3)")
+            .bind(Uuid::new_v4())
+            .bind(ann)
+            .bind(cam)
+            .execute(&mut *tx)
+            .await;
+    assert!(forged.is_err());
+    drop(tx);
+    let mut tx = user_tx(pool, ann).await;
+    let to_self =
+        sqlx::query("INSERT INTO app.follows (id, follower_id, followee_id) VALUES ($1, $2, $2)")
+            .bind(Uuid::new_v4())
+            .bind(ann)
+            .execute(&mut *tx)
+            .await;
+    assert!(to_self.is_err());
+    drop(tx);
+
+    let unfollowed = service.unfollow(ann, &ben_handle).await.unwrap();
+    assert_eq!(
+        unfollowed,
+        FollowState {
+            following: false,
+            followers: 1
+        }
+    );
+    assert_eq!(
+        service.unfollow(ann, &ben_handle).await.unwrap(),
+        unfollowed
+    );
+    assert!(matches!(
+        service.unfollow(ann, "nobody_by_this_name").await,
+        Err(ForumError::NotFound)
+    ));
+}

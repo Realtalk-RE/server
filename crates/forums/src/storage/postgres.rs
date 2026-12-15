@@ -74,6 +74,34 @@ macro_rules! top_level_page {
     };
 }
 
+macro_rules! member_columns {
+    () => {
+        "
+		SELECT pr.handle, pr.avatar_url, pr.display_name, pr.bio,
+		       (SELECT count(*) FROM app.follows f WHERE f.followee_id = pr.id),
+		       (SELECT count(*) FROM app.follows f WHERE f.follower_id = pr.id),
+		       EXISTS (SELECT 1 FROM app.follows f WHERE f.follower_id = $1::uuid AND f.followee_id = pr.id)"
+    };
+}
+
+macro_rules! follow_list {
+    ($listed:literal, $listing:literal) => {
+        concat!(
+            member_columns!(),
+            "
+			 FROM app.follows fl
+			 JOIN app.profiles pr ON pr.id = fl.",
+            $listed,
+            "
+			 WHERE fl.",
+            $listing,
+            " = (SELECT id FROM app.profiles WHERE handle = $2)
+			 ORDER BY fl.created_at DESC, fl.id DESC
+			 LIMIT $3 OFFSET $4"
+        )
+    };
+}
+
 type PostQuery<'q> = Query<'q, Postgres, PgArguments>;
 type Tx = Transaction<'static, Postgres>;
 
@@ -118,6 +146,31 @@ fn owned_write(action: &'static str, result: Result<(), TxError>) -> Result<(), 
             | ForumError::InvalidPoll(_)),
         )) => Err(error),
         Err(error) if error.has_code(FOREIGN_KEY_VIOLATION) => Err(ForumError::NotFound),
+        Err(error) => Err(error.wrap(action)),
+    }
+}
+
+fn follow_write(
+    action: &'static str,
+    result: Result<FollowState, TxError>,
+) -> Result<FollowState, ForumError> {
+    match result {
+        Ok(state) => Ok(state),
+        Err(TxError::Domain(
+            error @ (ForumError::NotFound | ForumError::SelfFollow | ForumError::ProfileMissing),
+        )) => Err(error),
+        Err(error) if error.has_code(FOREIGN_KEY_VIOLATION) => Err(ForumError::NotFound),
+        Err(error) => Err(error.wrap(action)),
+    }
+}
+
+fn member_list_read(
+    action: &'static str,
+    result: Result<Vec<Member>, TxError>,
+) -> Result<Vec<Member>, ForumError> {
+    match result {
+        Ok(members) => Ok(members),
+        Err(TxError::Domain(error @ ForumError::NotFound)) => Err(error),
         Err(error) => Err(error.wrap(action)),
     }
 }
@@ -303,9 +356,10 @@ impl PostgresForumStore {
 
     async fn read_public_profile(
         &self,
+        viewer: Option<Uuid>,
         handle: &str,
     ) -> Result<Option<PublicProfile>, sqlx::Error> {
-        let mut tx = self.viewer_tx(None).await?;
+        let mut tx = self.viewer_tx(viewer).await?;
         let row = sqlx::query(
             "SELECT pr.handle, pr.avatar_url, pr.display_name, pr.bio, pr.location, pr.created_at,
 			        (SELECT count(*) FROM app.posts p WHERE p.author_id = pr.id AND p.parent_id IS NULL AND p.article_id IS NULL AND p.episode_id IS NULL),
@@ -333,6 +387,9 @@ impl PostgresForumStore {
             x: row.try_get(10)?,
             youtube: row.try_get(11)?,
             website: row.try_get(12)?,
+            followers: row.try_get(13)?,
+            following: row.try_get(14)?,
+            is_following: row.try_get(15)?,
         };
         tx.commit().await?;
         Ok(Some(profile))
@@ -378,6 +435,93 @@ impl PostgresForumStore {
         }
         tx.commit().await?;
         Ok(())
+    }
+
+    async fn read_members(
+        &self,
+        viewer: Option<Uuid>,
+        listed_handle: Option<&str>,
+        query: PostQuery<'_>,
+    ) -> Result<Vec<Member>, TxError> {
+        let mut tx = self.viewer_tx(viewer).await?;
+        if let Some(handle) = listed_handle {
+            let exists: bool =
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM app.profiles WHERE handle = $1)")
+                    .bind(handle)
+                    .fetch_one(&mut *tx)
+                    .await?;
+            if !exists {
+                return Err(ForumError::NotFound.into());
+            }
+        }
+        let members = query
+            .fetch_all(&mut *tx)
+            .await?
+            .iter()
+            .map(scan_member)
+            .collect::<Result<Vec<_>, _>>()?;
+        tx.commit().await?;
+        Ok(members)
+    }
+
+    async fn change_follow(
+        &self,
+        actor: Uuid,
+        handle: &str,
+        follow_id: Option<Uuid>,
+    ) -> Result<FollowState, TxError> {
+        let mut tx = self.user_tx(actor).await?;
+        let followee: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM app.profiles WHERE handle = $1")
+                .bind(handle)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let followee = followee.ok_or(ForumError::NotFound)?;
+        if followee == actor {
+            return Err(ForumError::SelfFollow.into());
+        }
+        match follow_id {
+            Some(follow_id) => {
+                let has_profile: bool =
+                    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM app.profiles WHERE id = $1)")
+                        .bind(actor)
+                        .fetch_one(&mut *tx)
+                        .await?;
+                if !has_profile {
+                    return Err(ForumError::ProfileMissing.into());
+                }
+                sqlx::query(
+                    "INSERT INTO app.follows (id, follower_id, followee_id) VALUES ($1, $2, $3)
+					 ON CONFLICT (follower_id, followee_id) DO NOTHING",
+                )
+                .bind(follow_id)
+                .bind(actor)
+                .bind(followee)
+                .execute(&mut *tx)
+                .await?;
+            }
+            None => {
+                sqlx::query("DELETE FROM app.follows WHERE follower_id = $1 AND followee_id = $2")
+                    .bind(actor)
+                    .bind(followee)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+        let row = sqlx::query(
+            "SELECT count(*), COALESCE(bool_or(follower_id = $2), false)
+			 FROM app.follows WHERE followee_id = $1",
+        )
+        .bind(followee)
+        .bind(actor)
+        .fetch_one(&mut *tx)
+        .await?;
+        let state = FollowState {
+            followers: row.try_get(0)?,
+            following: row.try_get(1)?,
+        };
+        tx.commit().await?;
+        Ok(state)
     }
 
     async fn record_view(
@@ -509,6 +653,18 @@ async fn query_posts(
     Ok(posts)
 }
 
+fn scan_member(row: &PgRow) -> Result<Member, sqlx::Error> {
+    Ok(Member {
+        handle: row.try_get(0)?,
+        avatar_url: row.try_get(1)?,
+        display_name: row.try_get(2)?,
+        bio: row.try_get(3)?,
+        followers: row.try_get(4)?,
+        following: row.try_get(5)?,
+        is_following: row.try_get(6)?,
+    })
+}
+
 fn scan_post(row: &PgRow) -> Result<Post, sqlx::Error> {
     let episode_id: Option<String> = row.try_get(4)?;
     let embed: Option<Json<Embed>> = row.try_get(11)?;
@@ -588,8 +744,12 @@ impl ForumStore for PostgresForumStore {
             .ok_or(ForumError::NotFound)
     }
 
-    async fn get_public_profile(&self, handle: &str) -> Result<PublicProfile, ForumError> {
-        self.read_public_profile(handle)
+    async fn get_public_profile(
+        &self,
+        viewer: Option<Uuid>,
+        handle: &str,
+    ) -> Result<PublicProfile, ForumError> {
+        self.read_public_profile(viewer, handle)
             .await
             .map_err(|error| TxError::Sql(error).wrap("get public profile"))?
             .ok_or(ForumError::NotFound)
@@ -898,5 +1058,85 @@ impl ForumStore for PostgresForumStore {
         at: DateTime<Utc>,
     ) -> Result<(), ForumError> {
         owned_write("delete vote", self.remove_vote(actor, poll_id, at).await)
+    }
+
+    async fn list_people(
+        &self,
+        viewer: Option<Uuid>,
+        query: PeopleQuery,
+    ) -> Result<Vec<Member>, ForumError> {
+        let statement = sqlx::query(concat!(
+            member_columns!(),
+            "
+			 FROM app.profiles pr
+			 WHERE $2::text = ''
+			    OR strpos(lower(pr.handle), lower($2::text)) > 0
+			    OR strpos(lower(pr.display_name), lower($2::text)) > 0
+			 ORDER BY (strpos(lower(pr.handle), lower($2::text)) = 1
+			           OR strpos(lower(pr.display_name), lower($2::text)) = 1) DESC,
+			          5 DESC, pr.handle
+			 LIMIT $3 OFFSET $4"
+        ))
+        .bind(viewer)
+        .bind(query.text)
+        .bind(query.limit)
+        .bind(query.offset);
+        member_list_read(
+            "list people",
+            self.read_members(viewer, None, statement).await,
+        )
+    }
+
+    async fn add_follow(
+        &self,
+        actor: Uuid,
+        follow_id: Uuid,
+        handle: &str,
+    ) -> Result<FollowState, ForumError> {
+        follow_write(
+            "add follow",
+            self.change_follow(actor, handle, Some(follow_id)).await,
+        )
+    }
+
+    async fn delete_follow(&self, actor: Uuid, handle: &str) -> Result<FollowState, ForumError> {
+        follow_write(
+            "delete follow",
+            self.change_follow(actor, handle, None).await,
+        )
+    }
+
+    async fn list_followers(
+        &self,
+        viewer: Option<Uuid>,
+        query: FollowListQuery,
+    ) -> Result<Vec<Member>, ForumError> {
+        let statement = sqlx::query(follow_list!("follower_id", "followee_id"))
+            .bind(viewer)
+            .bind(query.handle.as_str())
+            .bind(query.limit)
+            .bind(query.offset);
+        member_list_read(
+            "list followers",
+            self.read_members(viewer, Some(&query.handle), statement)
+                .await,
+        )
+    }
+
+    async fn list_following(
+        &self,
+        viewer: Option<Uuid>,
+        query: FollowListQuery,
+    ) -> Result<Vec<Member>, ForumError> {
+        let statement = sqlx::query(follow_list!("followee_id", "follower_id"))
+            .bind(viewer)
+            .bind(query.handle.as_str())
+            .bind(query.limit)
+            .bind(query.offset);
+        member_list_read(
+            "list following",
+            self.read_members(viewer, Some(&query.handle), statement)
+                .await,
+        )
     }
 }

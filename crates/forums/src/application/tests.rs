@@ -33,6 +33,12 @@ struct Recorded {
     taken: HashSet<String>,
     tried: Vec<String>,
     banner: Banner,
+    members: Vec<Member>,
+    people_query: PeopleQuery,
+    follow_query: FollowListQuery,
+    follow_handle: String,
+    follow_id: Uuid,
+    follow_viewer: Option<Uuid>,
 }
 
 #[derive(Default)]
@@ -65,10 +71,15 @@ impl ForumStore for StoreStub {
         }
         Ok(profile)
     }
-    async fn get_public_profile(&self, handle: &str) -> Outcome<PublicProfile> {
+    async fn get_public_profile(
+        &self,
+        viewer: Option<Uuid>,
+        handle: &str,
+    ) -> Outcome<PublicProfile> {
         if handle != self.state().profile.handle {
             return Err(ForumError::NotFound);
         }
+        self.state().follow_viewer = viewer;
         Ok(PublicProfile {
             handle: handle.into(),
             posts: 3,
@@ -194,6 +205,44 @@ impl ForumStore for StoreStub {
     }
     async fn delete_vote(&self, _: Uuid, _: Uuid, _: DateTime<Utc>) -> Outcome<()> {
         Ok(())
+    }
+    async fn list_people(&self, _: Option<Uuid>, query: PeopleQuery) -> Outcome<Vec<Member>> {
+        let mut state = self.state();
+        state.people_query = query;
+        Ok(state.members.clone())
+    }
+    async fn add_follow(&self, _: Uuid, follow_id: Uuid, handle: &str) -> Outcome<FollowState> {
+        let mut state = self.state();
+        state.follow_id = follow_id;
+        state.follow_handle = handle.into();
+        Ok(FollowState {
+            following: true,
+            followers: 1,
+        })
+    }
+    async fn delete_follow(&self, _: Uuid, handle: &str) -> Outcome<FollowState> {
+        self.state().follow_handle = handle.into();
+        Ok(FollowState::default())
+    }
+    async fn list_followers(
+        &self,
+        viewer: Option<Uuid>,
+        query: FollowListQuery,
+    ) -> Outcome<Vec<Member>> {
+        let mut state = self.state();
+        state.follow_query = query;
+        state.follow_viewer = viewer;
+        Ok(state.members.clone())
+    }
+    async fn list_following(
+        &self,
+        viewer: Option<Uuid>,
+        query: FollowListQuery,
+    ) -> Outcome<Vec<Member>> {
+        let mut state = self.state();
+        state.follow_query = query;
+        state.follow_viewer = viewer;
+        Ok(state.members.clone())
     }
 }
 
@@ -849,4 +898,119 @@ async fn banner_lookup_normalises_the_handle() {
         forum.banner("../etc").await,
         Err(ForumError::NotFound)
     ));
+}
+
+fn members(count: usize) -> Vec<Member> {
+    (0..count)
+        .map(|index| Member {
+            handle: format!("member_{index}"),
+            ..Member::default()
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn people_search_trims_the_text_caps_the_limit_and_reports_more() {
+    let store = StoreStub::with(Recorded {
+        members: members(21),
+        ..Recorded::default()
+    });
+    let (page, more) = service(&store)
+        .people(None, "  Jane   Doe ", 0, 0)
+        .await
+        .unwrap();
+    assert_eq!(page.len(), 20);
+    assert!(more);
+    let query = store.state().people_query.clone();
+    assert_eq!(query.text, "Jane Doe");
+    assert_eq!(query.limit, 21);
+
+    let store = StoreStub::with(Recorded::default());
+    service(&store).people(None, "", 9999, 5).await.unwrap();
+    let query = store.state().people_query.clone();
+    assert_eq!(query.limit, MAX_PEOPLE_LIMIT + 1);
+    assert_eq!(query.offset, 5);
+}
+
+#[tokio::test]
+async fn people_search_rejects_long_text_and_bad_offsets() {
+    let store = StoreStub::with(Recorded::default());
+    let forum = service(&store);
+    let long = "a".repeat(MAX_PEOPLE_SEARCH_RUNES + 1);
+    assert!(matches!(
+        forum.people(None, &long, 10, 0).await,
+        Err(ForumError::InvalidQuery(_))
+    ));
+    assert!(matches!(
+        forum.people(None, "", 10, -1).await,
+        Err(ForumError::InvalidQuery(_))
+    ));
+    assert!(matches!(
+        forum.people(None, "", 10, MAX_ARTICLE_OFFSET + 1).await,
+        Err(ForumError::InvalidQuery(_))
+    ));
+}
+
+#[tokio::test]
+async fn follow_cleans_the_handle_and_mints_an_id() {
+    let store = StoreStub::with(Recorded::default());
+    let forum = service(&store);
+    let state = forum.follow(Uuid::new_v4(), " @Jason_RE ").await.unwrap();
+    assert_eq!(
+        state,
+        FollowState {
+            following: true,
+            followers: 1
+        }
+    );
+    assert_eq!(store.state().follow_handle, "jason_re");
+    assert!(!store.state().follow_id.is_nil());
+
+    forum.unfollow(Uuid::new_v4(), "@Other").await.unwrap();
+    assert_eq!(store.state().follow_handle, "other");
+}
+
+#[tokio::test]
+async fn follow_with_a_malformed_handle_is_not_found() {
+    let store = StoreStub::with(Recorded::default());
+    let forum = service(&store);
+    for handle in ["", "a", "bad handle", "x/../y"] {
+        assert!(matches!(
+            forum.follow(Uuid::new_v4(), handle).await,
+            Err(ForumError::NotFound)
+        ));
+        assert!(matches!(
+            forum.unfollow(Uuid::new_v4(), handle).await,
+            Err(ForumError::NotFound)
+        ));
+        assert!(matches!(
+            forum.followers(None, handle, 10, 0).await,
+            Err(ForumError::NotFound)
+        ));
+    }
+    assert!(store.state().follow_handle.is_empty());
+}
+
+#[tokio::test]
+async fn follower_lists_page_by_one_extra_row() {
+    let viewer = Uuid::new_v4();
+    let store = StoreStub::with(Recorded {
+        members: members(3),
+        ..Recorded::default()
+    });
+    let forum = service(&store);
+    let (page, more) = forum.followers(Some(viewer), "@Jason", 2, 4).await.unwrap();
+    assert_eq!(page.len(), 2);
+    assert!(more);
+    {
+        let state = store.state();
+        assert_eq!(state.follow_query.handle, "jason");
+        assert_eq!(state.follow_query.limit, 3);
+        assert_eq!(state.follow_query.offset, 4);
+        assert_eq!(state.follow_viewer, Some(viewer));
+    }
+
+    let (page, more) = forum.following(None, "jason", 5, 0).await.unwrap();
+    assert_eq!(page.len(), 3);
+    assert!(!more);
 }

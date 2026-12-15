@@ -30,6 +30,8 @@ pub enum ForumError {
     NotFound,
     #[error("banner must be a JPG, PNG or WebP image under 1 MB")]
     InvalidBanner,
+    #[error("you can't follow yourself")]
+    SelfFollow,
     #[error("that handle is taken{0}")]
     HandleTaken(Detail),
     #[error("pick a handle before posting")]

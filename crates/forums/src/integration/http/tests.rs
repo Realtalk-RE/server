@@ -24,6 +24,7 @@ enum Failure {
     InvalidBanner,
     PollClosed,
     ProfileMissing,
+    SelfFollow,
     Internal,
 }
 
@@ -42,6 +43,7 @@ struct Recorded {
     offset: i64,
     more: bool,
     body: String,
+    handle: String,
 }
 
 #[derive(Default)]
@@ -72,6 +74,7 @@ impl Stub {
             Some(Failure::InvalidBanner) => Err(ForumError::InvalidBanner),
             Some(Failure::PollClosed) => Err(ForumError::PollClosed),
             Some(Failure::ProfileMissing) => Err(ForumError::ProfileMissing),
+            Some(Failure::SelfFollow) => Err(ForumError::SelfFollow),
             Some(Failure::Internal) => Err(ForumError::Internal(anyhow::anyhow!("deadline"))),
         }
     }
@@ -103,6 +106,9 @@ impl ForumUseCases for Stub {
             handle: handle.into(),
             joined_at: fixed_now(),
             posts: 1,
+            followers: 7,
+            following: 3,
+            is_following: viewer.is_some(),
             ..PublicProfile::default()
         };
         let posts = vec![self.state().post.clone()];
@@ -233,6 +239,83 @@ impl ForumUseCases for Stub {
     }
     async fn unvote(&self, _: Uuid, _: Uuid) -> Outcome<()> {
         self.outcome(())
+    }
+    async fn people(
+        &self,
+        viewer: Option<Uuid>,
+        text: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Outcome<(Vec<Member>, bool)> {
+        let result = {
+            let mut state = self.state();
+            state.viewer = viewer;
+            state.body = text.into();
+            state.limit = limit;
+            state.offset = offset;
+            (vec![sample_member()], state.more)
+        };
+        self.outcome(result)
+    }
+    async fn follow(&self, actor: Uuid, handle: &str) -> Outcome<FollowState> {
+        {
+            let mut state = self.state();
+            state.actor = Some(actor);
+            state.handle = handle.into();
+        }
+        self.outcome(FollowState {
+            following: true,
+            followers: 8,
+        })
+    }
+    async fn unfollow(&self, actor: Uuid, handle: &str) -> Outcome<FollowState> {
+        {
+            let mut state = self.state();
+            state.actor = Some(actor);
+            state.handle = handle.into();
+        }
+        self.outcome(FollowState {
+            following: false,
+            followers: 6,
+        })
+    }
+    async fn followers(
+        &self,
+        viewer: Option<Uuid>,
+        handle: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Outcome<(Vec<Member>, bool)> {
+        let result = {
+            let mut state = self.state();
+            state.viewer = viewer;
+            state.handle = handle.into();
+            state.limit = limit;
+            state.offset = offset;
+            (vec![sample_member()], state.more)
+        };
+        self.outcome(result)
+    }
+    async fn following(
+        &self,
+        viewer: Option<Uuid>,
+        handle: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Outcome<(Vec<Member>, bool)> {
+        self.followers(viewer, handle, limit, offset).await
+    }
+}
+
+fn sample_member() -> Member {
+    Member {
+        handle: "dana_doors".into(),
+        avatar_url: "avatar:3".into(),
+        display_name: "Dana".into(),
+        bio: "Duplexes in Mesa.".into(),
+        followers: 12,
+        following: 4,
+        is_following: true,
     }
 }
 
@@ -538,12 +621,161 @@ async fn public_profile_is_public() {
     assert_eq!(body["profile"]["handle"], "dana_doors");
     assert_eq!(body["profile"]["posts"], 1);
     assert_eq!(body["profile"]["banner_url"], "");
+    assert_eq!(body["profile"]["followers"], 7);
+    assert_eq!(body["profile"]["following"], 3);
+    assert_eq!(body["profile"]["is_following"], false);
     assert!(body["profile"].get("instagram").is_none());
     assert!(body["profile"].get("website").is_none());
     assert_eq!(body["posts"][0]["mine"], false);
     stub.state().failure = Some(Failure::NotFound);
     let response = send(&stub, None, Method::GET, target, Body::empty()).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn public_profile_tells_a_signed_in_viewer_whether_they_follow() {
+    let viewer = Uuid::new_v4();
+    let stub = Stub::with(Recorded {
+        post: visible_post(),
+        ..Recorded::default()
+    });
+    let target = "/api/v1/profiles/dana_doors";
+    let response = send(&stub, Some(viewer), Method::GET, target, Body::empty()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_json(response).await["profile"]["is_following"], true);
+    assert_eq!(stub.state().viewer, Some(viewer));
+}
+
+#[tokio::test]
+async fn people_search_returns_member_cards() {
+    let viewer = Uuid::new_v4();
+    let stub = Stub::with(Recorded {
+        more: true,
+        ..Recorded::default()
+    });
+    let response = send(
+        &stub,
+        Some(viewer),
+        Method::GET,
+        "/api/v1/people?q=dana+d&limit=5&offset=10",
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        body_json(response).await,
+        json!({
+            "has_more": true,
+            "people": [{
+                "handle": "dana_doors",
+                "avatar_url": "avatar:3",
+                "display_name": "Dana",
+                "bio": "Duplexes in Mesa.",
+                "followers": 12,
+                "following": 4,
+                "is_following": true,
+            }],
+        })
+    );
+    {
+        let state = stub.state();
+        assert_eq!(state.viewer, Some(viewer));
+        assert_eq!(state.body, "dana d");
+        assert_eq!((state.limit, state.offset), (5, 10));
+    }
+
+    let anonymous = send(&stub, None, Method::GET, "/api/v1/people", Body::empty()).await;
+    assert_eq!(anonymous.status(), StatusCode::OK);
+    assert_eq!(stub.state().viewer, None);
+    assert_eq!(stub.state().body, "");
+
+    let bad_offset = send(
+        &stub,
+        None,
+        Method::GET,
+        "/api/v1/people?offset=x",
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(bad_offset.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn follower_and_following_lists_are_public() {
+    let stub = Stub::with(Recorded {
+        more: false,
+        ..Recorded::default()
+    });
+    for list in ["followers", "following"] {
+        let target = format!("/api/v1/profiles/dana_doors/{list}?limit=2&offset=4");
+        let response = send(&stub, None, Method::GET, &target, Body::empty()).await;
+        assert_eq!(response.status(), StatusCode::OK, "{list}");
+        let body = body_json(response).await;
+        assert_eq!(body["has_more"], false);
+        assert_eq!(body["people"][0]["handle"], "dana_doors");
+        let state = stub.state();
+        assert_eq!(state.handle, "dana_doors");
+        assert_eq!((state.limit, state.offset), (2, 4));
+    }
+    stub.state().failure = Some(Failure::NotFound);
+    let missing = send(
+        &stub,
+        None,
+        Method::GET,
+        "/api/v1/profiles/nobody/followers",
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn following_a_member_runs_as_the_authenticated_account() {
+    let actor = Uuid::new_v4();
+    let stub: Arc<Stub> = Arc::default();
+    let target = "/api/v1/profiles/dana_doors/follow";
+
+    let followed = send(&stub, Some(actor), Method::PUT, target, Body::empty()).await;
+    assert_eq!(followed.status(), StatusCode::OK);
+    assert_eq!(
+        body_json(followed).await,
+        json!({ "following": true, "followers": 8 })
+    );
+    assert_eq!(stub.state().actor, Some(actor));
+    assert_eq!(stub.state().handle, "dana_doors");
+
+    let unfollowed = send(&stub, Some(actor), Method::DELETE, target, Body::empty()).await;
+    assert_eq!(unfollowed.status(), StatusCode::OK);
+    assert_eq!(
+        body_json(unfollowed).await,
+        json!({ "following": false, "followers": 6 })
+    );
+
+    for method in [Method::PUT, Method::DELETE] {
+        let anonymous = send(&stub, None, method, target, Body::empty()).await;
+        assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    }
+}
+
+#[tokio::test]
+async fn follow_errors_map_to_statuses() {
+    let cases = [
+        (Failure::SelfFollow, 400, "you can't follow yourself"),
+        (Failure::NotFound, 404, "not found"),
+        (Failure::ProfileMissing, 409, "pick a handle before posting"),
+    ];
+    for (failure, status, message) in cases {
+        let response = send(
+            &Stub::failing(failure),
+            Some(Uuid::new_v4()),
+            Method::PUT,
+            "/api/v1/profiles/dana_doors/follow",
+            Body::empty(),
+        )
+        .await;
+        assert_eq!(response.status().as_u16(), status);
+        assert_eq!(body_json(response).await, json!({ "error": message }));
+    }
 }
 
 #[tokio::test]

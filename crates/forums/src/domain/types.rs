@@ -291,4 +291,38 @@ pub struct PublicProfile {
     pub joined_at: DateTime<Utc>,
     pub posts: i64,
     pub banner_version: i64,
+    pub followers: i64,
+    pub following: i64,
+    pub is_following: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Member {
+    pub handle: String,
+    pub avatar_url: String,
+    pub display_name: String,
+    pub bio: String,
+    pub followers: i64,
+    pub following: i64,
+    pub is_following: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FollowState {
+    pub following: bool,
+    pub followers: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PeopleQuery {
+    pub text: String,
+    pub limit: i64,
+    pub offset: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FollowListQuery {
+    pub handle: String,
+    pub limit: i64,
+    pub offset: i64,
 }

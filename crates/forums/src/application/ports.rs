@@ -3,8 +3,9 @@ use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use crate::domain::{
-    ArticlePostsQuery, Banner, EpisodePostsQuery, FeedQuery, ForumError, NewPost, PollRecord, Post,
-    PostEdit, PostRecord, Profile, ProfileInput, PublicProfile,
+    ArticlePostsQuery, Banner, EpisodePostsQuery, FeedQuery, FollowListQuery, FollowState,
+    ForumError, Member, NewPost, PeopleQuery, PollRecord, Post, PostEdit, PostRecord, Profile,
+    ProfileInput, PublicProfile,
 };
 
 type Outcome<T> = Result<T, ForumError>;
@@ -12,7 +13,11 @@ type Outcome<T> = Result<T, ForumError>;
 #[async_trait]
 pub trait ForumStore: Send + Sync {
     async fn get_profile(&self, account_id: Uuid) -> Outcome<Profile>;
-    async fn get_public_profile(&self, handle: &str) -> Outcome<PublicProfile>;
+    async fn get_public_profile(
+        &self,
+        viewer: Option<Uuid>,
+        handle: &str,
+    ) -> Outcome<PublicProfile>;
     async fn set_banner(&self, actor: Uuid, banner: Banner) -> Outcome<()>;
     async fn delete_banner(&self, actor: Uuid) -> Outcome<()>;
     async fn get_banner(&self, handle: &str) -> Outcome<Banner>;
@@ -71,6 +76,19 @@ pub trait ForumStore: Send + Sync {
         at: DateTime<Utc>,
     ) -> Outcome<()>;
     async fn delete_vote(&self, actor: Uuid, poll_id: Uuid, at: DateTime<Utc>) -> Outcome<()>;
+    async fn list_people(&self, viewer: Option<Uuid>, query: PeopleQuery) -> Outcome<Vec<Member>>;
+    async fn add_follow(&self, actor: Uuid, follow_id: Uuid, handle: &str) -> Outcome<FollowState>;
+    async fn delete_follow(&self, actor: Uuid, handle: &str) -> Outcome<FollowState>;
+    async fn list_followers(
+        &self,
+        viewer: Option<Uuid>,
+        query: FollowListQuery,
+    ) -> Outcome<Vec<Member>>;
+    async fn list_following(
+        &self,
+        viewer: Option<Uuid>,
+        query: FollowListQuery,
+    ) -> Outcome<Vec<Member>>;
 }
 
 #[async_trait]
@@ -131,4 +149,27 @@ pub trait ForumUseCases: Send + Sync {
     async fn record_view(&self, viewer: Option<Uuid>, post_id: Uuid, token: &str) -> Outcome<()>;
     async fn vote(&self, actor: Uuid, poll_id: Uuid, option_id: Uuid) -> Outcome<()>;
     async fn unvote(&self, actor: Uuid, poll_id: Uuid) -> Outcome<()>;
+    async fn people(
+        &self,
+        viewer: Option<Uuid>,
+        text: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Outcome<(Vec<Member>, bool)>;
+    async fn follow(&self, actor: Uuid, handle: &str) -> Outcome<FollowState>;
+    async fn unfollow(&self, actor: Uuid, handle: &str) -> Outcome<FollowState>;
+    async fn followers(
+        &self,
+        viewer: Option<Uuid>,
+        handle: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Outcome<(Vec<Member>, bool)>;
+    async fn following(
+        &self,
+        viewer: Option<Uuid>,
+        handle: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Outcome<(Vec<Member>, bool)>;
 }

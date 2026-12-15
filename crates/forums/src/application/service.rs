@@ -26,11 +26,20 @@ fn random_digits(count: usize) -> String {
         .collect()
 }
 
-fn page_of(mut posts: Vec<Post>, limit: i64) -> (Vec<Post>, bool) {
+fn page_of<T>(mut items: Vec<T>, limit: i64) -> (Vec<T>, bool) {
     let limit = usize::try_from(limit).unwrap_or_default();
-    let more = posts.len() > limit;
-    posts.truncate(limit);
-    (posts, more)
+    let more = items.len() > limit;
+    items.truncate(limit);
+    (items, more)
+}
+
+fn valid_follow_handle(handle: &str) -> Result<String, ForumError> {
+    let handle = clean_handle(handle);
+    if valid_handle(&handle) {
+        Ok(handle)
+    } else {
+        Err(ForumError::NotFound)
+    }
 }
 
 impl ForumService {
@@ -133,7 +142,7 @@ impl ForumUseCases for ForumService {
             return Err(ForumError::NotFound);
         }
         let tab = parse_profile_tab(tab)?;
-        let profile = self.store.get_public_profile(&handle).await?;
+        let profile = self.store.get_public_profile(viewer, &handle).await?;
         let query = FeedQuery {
             author: handle,
             tab,
@@ -374,5 +383,66 @@ impl ForumUseCases for ForumService {
 
     async fn unvote(&self, actor: Uuid, poll_id: Uuid) -> Outcome<()> {
         self.store.delete_vote(actor, poll_id, (self.now)()).await
+    }
+
+    async fn people(
+        &self,
+        viewer: Option<Uuid>,
+        text: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Outcome<(Vec<Member>, bool)> {
+        let query = validate_people_query(text, limit, offset)?;
+        let limit = query.limit;
+        let page = PeopleQuery {
+            limit: limit + 1,
+            ..query
+        };
+        let members = self.store.list_people(viewer, page).await?;
+        Ok(page_of(members, limit))
+    }
+
+    async fn follow(&self, actor: Uuid, handle: &str) -> Outcome<FollowState> {
+        let handle = valid_follow_handle(handle)?;
+        self.store.add_follow(actor, (self.new_id)(), &handle).await
+    }
+
+    async fn unfollow(&self, actor: Uuid, handle: &str) -> Outcome<FollowState> {
+        let handle = valid_follow_handle(handle)?;
+        self.store.delete_follow(actor, &handle).await
+    }
+
+    async fn followers(
+        &self,
+        viewer: Option<Uuid>,
+        handle: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Outcome<(Vec<Member>, bool)> {
+        let query = validate_follow_list_query(handle, limit, offset)?;
+        let limit = query.limit;
+        let page = FollowListQuery {
+            limit: limit + 1,
+            ..query
+        };
+        let members = self.store.list_followers(viewer, page).await?;
+        Ok(page_of(members, limit))
+    }
+
+    async fn following(
+        &self,
+        viewer: Option<Uuid>,
+        handle: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Outcome<(Vec<Member>, bool)> {
+        let query = validate_follow_list_query(handle, limit, offset)?;
+        let limit = query.limit;
+        let page = FollowListQuery {
+            limit: limit + 1,
+            ..query
+        };
+        let members = self.store.list_following(viewer, page).await?;
+        Ok(page_of(members, limit))
     }
 }

@@ -3,7 +3,7 @@ use rt_core::web::serialize_time;
 use serde::{Serialize, Serializer};
 use uuid::Uuid;
 
-use crate::domain::{Embed, Poll, Post, Profile, PublicProfile};
+use crate::domain::{Embed, FollowState, Member, Poll, Post, Profile, PublicProfile};
 
 #[derive(Serialize)]
 pub(crate) struct ProfileView {
@@ -71,6 +71,9 @@ pub(crate) struct PublicProfileView {
     joined_at: DateTime<Utc>,
     posts: i64,
     banner_url: String,
+    followers: i64,
+    following: i64,
+    is_following: bool,
 }
 
 impl From<PublicProfile> for PublicProfileView {
@@ -89,6 +92,64 @@ impl From<PublicProfile> for PublicProfileView {
             website: profile.website,
             joined_at: profile.joined_at,
             posts: profile.posts,
+            followers: profile.followers,
+            following: profile.following,
+            is_following: profile.is_following,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct MemberView {
+    handle: String,
+    avatar_url: String,
+    display_name: String,
+    bio: String,
+    followers: i64,
+    following: i64,
+    is_following: bool,
+}
+
+impl From<Member> for MemberView {
+    fn from(member: Member) -> Self {
+        Self {
+            handle: member.handle,
+            avatar_url: member.avatar_url,
+            display_name: member.display_name,
+            bio: member.bio,
+            followers: member.followers,
+            following: member.following,
+            is_following: member.is_following,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct PeopleBody {
+    pub(crate) has_more: bool,
+    pub(crate) people: Vec<MemberView>,
+}
+
+impl PeopleBody {
+    pub(crate) fn new((members, has_more): (Vec<Member>, bool)) -> Self {
+        Self {
+            has_more,
+            people: members.into_iter().map(MemberView::from).collect(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct FollowBody {
+    following: bool,
+    followers: i64,
+}
+
+impl From<FollowState> for FollowBody {
+    fn from(state: FollowState) -> Self {
+        Self {
+            following: state.following,
+            followers: state.followers,
         }
     }
 }

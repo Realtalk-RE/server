@@ -18,8 +18,8 @@ use super::request::{
     VoteRequest, decode,
 };
 use super::views::{
-    PagedRepliesBody, PostBody, PostView, PostsBody, ProfileBody, PublicProfileBody, RepliesBody,
-    post_view,
+    FollowBody, PagedRepliesBody, PeopleBody, PostBody, PostView, PostsBody, ProfileBody,
+    PublicProfileBody, RepliesBody, post_view,
 };
 use crate::application::ForumUseCases;
 use crate::domain::{ForumError, MAX_BANNER_BYTES, Post};
@@ -90,6 +90,9 @@ pub fn public_routes(handler: Arc<HttpHandler>) -> Router {
         .route("/api/v1/posts/{id}/view", post(view))
         .route("/api/v1/posts/{id}/replies", get(replies))
         .route("/api/v1/profiles/{handle}", get(get_public_profile))
+        .route("/api/v1/profiles/{handle}/followers", get(followers))
+        .route("/api/v1/profiles/{handle}/following", get(following))
+        .route("/api/v1/people", get(people))
         .route("/api/v1/articles/{slug}/replies", get(article_replies))
         .with_state(handler)
 }
@@ -108,6 +111,10 @@ pub fn routes(handler: Arc<HttpHandler>) -> Router {
             "/api/v1/me/profile/banner",
             put(put_banner).delete(delete_banner),
         )
+        .route(
+            "/api/v1/profiles/{handle}/follow",
+            put(follow).delete(unfollow),
+        )
         .route("/api/v1/posts", post(create_post))
         .route("/api/v1/posts/{id}", patch(edit_post).delete(delete_post))
         .route("/api/v1/posts/{id}/replies", post(reply))
@@ -123,6 +130,7 @@ pub fn routes(handler: Arc<HttpHandler>) -> Router {
 fn forum_error(action: &str, error: ForumError) -> Response {
     let status = match &error {
         ForumError::InvalidProfile(_)
+        | ForumError::SelfFollow
         | ForumError::InvalidBanner
         | ForumError::InvalidPost(_)
         | ForumError::InvalidPoll(_)
@@ -343,6 +351,69 @@ async fn get_public_profile(
         profile: profile.into(),
     };
     Ok(web::json(StatusCode::OK, &body))
+}
+
+async fn people(State(handler): Handler, viewer: Viewer, query: RawQuery) -> Reply {
+    let query = Query::new(query);
+    let offset = query.offset()?;
+    let page = handler
+        .forum
+        .people(viewer.user_id(), &query.get("q"), query.limit(), offset)
+        .await
+        .map_err(failed("search people"))?;
+    Ok(web::json(StatusCode::OK, &PeopleBody::new(page)))
+}
+
+async fn followers(
+    State(handler): Handler,
+    viewer: Viewer,
+    path: PathValue,
+    query: RawQuery,
+) -> Reply {
+    let query = Query::new(query);
+    let offset = query.offset()?;
+    let page = handler
+        .forum
+        .followers(viewer.user_id(), &path_value(path), query.limit(), offset)
+        .await
+        .map_err(failed("list followers"))?;
+    Ok(web::json(StatusCode::OK, &PeopleBody::new(page)))
+}
+
+async fn following(
+    State(handler): Handler,
+    viewer: Viewer,
+    path: PathValue,
+    query: RawQuery,
+) -> Reply {
+    let query = Query::new(query);
+    let offset = query.offset()?;
+    let page = handler
+        .forum
+        .following(viewer.user_id(), &path_value(path), query.limit(), offset)
+        .await
+        .map_err(failed("list following"))?;
+    Ok(web::json(StatusCode::OK, &PeopleBody::new(page)))
+}
+
+async fn follow(State(handler): Handler, viewer: Viewer, path: PathValue) -> Reply {
+    let actor = require_actor(&viewer)?;
+    let state = handler
+        .forum
+        .follow(actor, &path_value(path))
+        .await
+        .map_err(failed("follow"))?;
+    Ok(web::json(StatusCode::OK, &FollowBody::from(state)))
+}
+
+async fn unfollow(State(handler): Handler, viewer: Viewer, path: PathValue) -> Reply {
+    let actor = require_actor(&viewer)?;
+    let state = handler
+        .forum
+        .unfollow(actor, &path_value(path))
+        .await
+        .map_err(failed("unfollow"))?;
+    Ok(web::json(StatusCode::OK, &FollowBody::from(state)))
 }
 
 async fn profile_response(

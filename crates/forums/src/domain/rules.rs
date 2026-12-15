@@ -6,10 +6,10 @@ use uuid::Uuid;
 use super::{
     ArticlePostsQuery, ArticleSort, CATEGORY_FIXERS, CATEGORY_LAND, CATEGORY_MULTIFAMILY,
     CATEGORY_SHORT_TERM, CATEGORY_SINGLE_FAMILY, CalculationEmbed, EMBED_CALCULATION,
-    EMBED_PROPERTY, Embed, FeedQuery, ForumError, MAX_SOCIAL_LINK_RUNES, NewPoll, NewPost,
-    PollOptionRecord, PollRecord, Post, PostEdit, PostRecord, Profile, ProfileTab, PropertyEmbed,
-    REACTION_BEAR, REACTION_BULL, REACTION_LIKE, SENTIMENT_DOWN, SENTIMENT_NONE, SENTIMENT_UP,
-    lowercase, quote, url, valid_default_avatar,
+    EMBED_PROPERTY, Embed, FeedQuery, FollowListQuery, ForumError, MAX_SOCIAL_LINK_RUNES, NewPoll,
+    NewPost, PeopleQuery, PollOptionRecord, PollRecord, Post, PostEdit, PostRecord, Profile,
+    ProfileTab, PropertyEmbed, REACTION_BEAR, REACTION_BULL, REACTION_LIKE, SENTIMENT_DOWN,
+    SENTIMENT_NONE, SENTIMENT_UP, lowercase, quote, url, valid_default_avatar,
 };
 
 pub const MAX_BODY_RUNES: usize = 2000;
@@ -24,6 +24,9 @@ pub const MAX_EMBED_TEXT_RUNES: usize = 300;
 pub const MAX_EMBED_URL_LENGTH: usize = 2048;
 pub const DEFAULT_LIST_LIMIT: i64 = 30;
 pub const MAX_LIST_LIMIT: i64 = 100;
+pub const DEFAULT_PEOPLE_LIMIT: i64 = 20;
+pub const MAX_PEOPLE_LIMIT: i64 = 50;
+pub const MAX_PEOPLE_SEARCH_RUNES: usize = 50;
 pub const MAX_ARTICLE_OFFSET: i64 = 10000;
 pub const MAX_EPISODE_ID_LENGTH: usize = 200;
 pub const HANDLE_ATTEMPTS: usize = 8;
@@ -284,6 +287,59 @@ pub fn clamp_limit(limit: i64) -> i64 {
     } else {
         limit.min(MAX_LIST_LIMIT)
     }
+}
+
+pub fn clamp_people_limit(limit: i64) -> i64 {
+    if limit <= 0 {
+        DEFAULT_PEOPLE_LIMIT
+    } else {
+        limit.min(MAX_PEOPLE_LIMIT)
+    }
+}
+
+fn check_offset(offset: i64) -> Result<(), ForumError> {
+    if (0..=MAX_ARTICLE_OFFSET).contains(&offset) {
+        return Ok(());
+    }
+    Err(ForumError::invalid_query(format!(
+        "offset must be 0 to {MAX_ARTICLE_OFFSET}"
+    )))
+}
+
+pub fn validate_people_query(
+    text: &str,
+    limit: i64,
+    offset: i64,
+) -> Result<PeopleQuery, ForumError> {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if runes(&text) > MAX_PEOPLE_SEARCH_RUNES {
+        return Err(ForumError::invalid_query(format!(
+            "search is at most {MAX_PEOPLE_SEARCH_RUNES} characters"
+        )));
+    }
+    check_offset(offset)?;
+    Ok(PeopleQuery {
+        text,
+        limit: clamp_people_limit(limit),
+        offset,
+    })
+}
+
+pub fn validate_follow_list_query(
+    handle: &str,
+    limit: i64,
+    offset: i64,
+) -> Result<FollowListQuery, ForumError> {
+    let handle = clean_handle(handle);
+    if !valid_handle(&handle) {
+        return Err(ForumError::NotFound);
+    }
+    check_offset(offset)?;
+    Ok(FollowListQuery {
+        handle,
+        limit: clamp_people_limit(limit),
+        offset,
+    })
 }
 
 pub fn validate_new_post(input: &NewPost) -> Result<NewPost, ForumError> {
