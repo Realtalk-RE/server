@@ -202,6 +202,10 @@ fn mount_community(
         ))),
     )));
 
+    let member = Arc::new(rt_member::HttpHandler::new(Arc::new(
+        rt_member::MemberService::new(Arc::new(rt_member::PostgresMemberStore::new(pool.clone()))),
+    )));
+
     let squad = Arc::new(rt_squad::HttpHandler::new(Arc::new(
         rt_squad::SquadService::new(Arc::new(rt_squad::PostgresSquadStore::new(pool.clone()))),
     )));
@@ -236,6 +240,7 @@ fn mount_community(
     );
     add(&mut groups.required_auth, rt_landlord::routes(landlord));
     add(&mut groups.required_auth, rt_wishlist::routes(wishlist));
+    add(&mut groups.required_auth, rt_member::routes(member));
     add(&mut groups.required_auth, rt_squad::routes(squad));
 }
 

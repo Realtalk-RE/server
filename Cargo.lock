@@ -2830,6 +2830,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "rt-member"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "axum",
+ "chrono",
+ "rt-core",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "tower",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "rt-metering"
 version = "0.1.0"
 dependencies = [
@@ -2986,6 +3005,7 @@ dependencies = [
  "rt-listings",
  "rt-live",
  "rt-market",
+ "rt-member",
  "rt-metering",
  "rt-middleware",
  "rt-notifications",

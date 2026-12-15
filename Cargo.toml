@@ -58,6 +58,7 @@ rt-portfolio = { path = "crates/portfolio" }
 rt-dealpolls = { path = "crates/dealpolls" }
 rt-indexvotes = { path = "crates/indexvotes" }
 rt-wishlist = { path = "crates/wishlist" }
+rt-member = { path = "crates/member" }
 rt-squad = { path = "crates/squad" }
 rt-landlord = { path = "crates/landlord" }
 rt-live = { path = "crates/live" }

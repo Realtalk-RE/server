@@ -80,6 +80,8 @@ const REQUIRED: &[(&str, &str)] = &[
     ("GET", "/api/v1/squad/me"),
     ("PUT", "/api/v1/squad/me"),
     ("GET", "/api/v1/squad/pros"),
+    ("GET", "/api/v1/me/member"),
+    ("PUT", "/api/v1/me/member"),
     ("GET", "/api/v1/wishlist"),
     ("DELETE", "/api/v1/wishlist/{x}"),
     ("PUT", "/api/v1/wishlist/{x}"),
