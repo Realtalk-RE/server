@@ -366,10 +366,14 @@ impl PostgresForumStore {
             "SELECT pr.handle, pr.avatar_url, pr.display_name, pr.bio, pr.location, pr.created_at,
 			        (SELECT count(*) FROM app.posts p WHERE p.author_id = pr.id AND p.parent_id IS NULL AND p.article_id IS NULL AND p.episode_id IS NULL),
 			        COALESCE((SELECT extract(epoch FROM b.updated_at)::bigint FROM app.profile_banners b WHERE b.profile_id = pr.id), 0),
-			        COALESCE(pr.instagram, ''), COALESCE(pr.linkedin, ''), COALESCE(pr.x, ''), COALESCE(pr.youtube, ''), COALESCE(pr.website, '')
+			        COALESCE(pr.instagram, ''), COALESCE(pr.linkedin, ''), COALESCE(pr.x, ''), COALESCE(pr.youtube, ''), COALESCE(pr.website, ''),
+				        (SELECT count(*) FROM app.follows f WHERE f.followee_id = pr.id),
+				        (SELECT count(*) FROM app.follows f WHERE f.follower_id = pr.id),
+				        EXISTS (SELECT 1 FROM app.follows f WHERE f.follower_id = $2::uuid AND f.followee_id = pr.id)
 			 FROM app.profiles pr WHERE pr.handle = $1",
         )
         .bind(handle)
+        .bind(viewer)
         .fetch_optional(&mut *tx)
         .await?;
         let Some(row) = row else {
