@@ -14,18 +14,27 @@ pub async fn require(
     mut request: Request,
     next: Next,
 ) -> Response {
-    match service.authenticate(&authorization_header(&request)).await {
+    let credentials = authorization_header(&request);
+    match service.authenticate(&credentials).await {
         Ok(identity) => {
             request.extensions_mut().insert(identity);
             next.run(request).await
         }
         Err(AuthError::Unauthenticated(reason)) => {
-            tracing::warn!(
-                error = %reason,
-                method = %request.method(),
-                path = request.uri().path(),
-                "Authentication rejected"
-            );
+            if credentials.is_empty() {
+                tracing::debug!(
+                    method = %request.method(),
+                    path = request.uri().path(),
+                    "Anonymous request to a signed-in route"
+                );
+            } else {
+                tracing::warn!(
+                    error = %reason,
+                    method = %request.method(),
+                    path = request.uri().path(),
+                    "Authentication rejected"
+                );
+            }
             web::error(StatusCode::UNAUTHORIZED, "authentication required")
         }
         Err(error) => {
