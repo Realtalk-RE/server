@@ -16,6 +16,7 @@ cargo run -p rt-dev -- migrate
 cargo run -p rt-dev -- migration-status
 cargo run -p rt-dev -- test
 cargo run -p rt-dev -- run
+cargo run -p rt-dev -- mock
 ```
 
 `setup` creates an ignored `.env` from `.env.example` only when `.env` does
@@ -31,6 +32,23 @@ cargo run -p rt-server --bin article-digest
 cargo run -p rt-server --bin listing-photos-backfill
 cargo run -p rt-market --bin schoolsdata
 ```
+
+## Mock articles on localhost
+
+`cargo run -p rt-dev -- mock` runs the API on port 8090 with made-up articles
+from `db/mock/articles.sql`. It needs Apple's `container` tool. It starts a
+disposable PostgreSQL container on `127.0.0.1:55433`, applies every migration,
+loads the articles and starts the server. Stopping it deletes the container.
+
+`YOUTUBE_API_KEY` is the only value it takes from `.env`, so podcasts load;
+without it they are empty. It passes on nothing else from `.env` and none of
+your shell's credentials, so it cannot reach the production database. The
+Clerk, Stripe and Resend keys are placeholders: reading articles works,
+signing in does not.
+The port differs from `run` (8080), so both can be up at once. To see the
+articles on the web site, start the hub's `web-mock` preview
+(`.claude/launch.json`) and open http://localhost:5200. Plain `pnpm dev` still
+forwards `/api` to port 8080.
 
 ## One-command tests
 

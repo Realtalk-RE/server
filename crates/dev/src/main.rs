@@ -1,4 +1,5 @@
 mod env_file;
+mod mock;
 
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
@@ -7,7 +8,7 @@ use std::process::Command;
 
 use anyhow::{Context, bail};
 
-const USAGE: &str = "usage: cargo run -p rt-dev -- {setup|migrate|migration-status|test|run}";
+const USAGE: &str = "usage: cargo run -p rt-dev -- {setup|migrate|migration-status|test|run|mock}";
 const TEST_DATABASE_URL: &str =
     "postgres://realtalk_app:realtalk_app_test@127.0.0.1:55432/realtalk_test?sslmode=disable";
 const TEST_MIGRATION_DATABASE_URL: &str = "postgres://realtalk_migrator:realtalk_migrator_test@127.0.0.1:55432/realtalk_test?sslmode=disable";
@@ -30,6 +31,7 @@ fn run(args: &[String]) -> anyhow::Result<()> {
         "migration-status" => cargo_with_env_file(&["run", "-p", "rt-migrate", "--", "status"]),
         "test" => test(),
         "run" => cargo_with_env_file(&["run", "-p", "rt-server"]),
+        "mock" => mock::run(&workspace(), &load_env_file().unwrap_or_default()),
         _ => bail!(USAGE),
     }
 }
