@@ -52,11 +52,13 @@ forwards `/api` to port 8080.
 
 ## One-command tests
 
-With Docker Desktop running, execute:
+With Docker running, execute:
 
 ```sh
 cargo run -p rt-dev -- test
 ```
+
+The command calls `docker compose`, so it fails on a machine without Docker.
 
 This command creates a disposable PostgreSQL container, bootstraps the local
 database roles, applies every migration, and runs every test. It then removes
@@ -85,7 +87,7 @@ Both role names are environment variables, not literals baked into the
 database: `db/bootstrap/001_roles_and_schema.sql` creates whatever roles the
 administrator names when running it, and the `migrate` binary renders every
 embedded migration with
-`DB_EXPECTED_ROLE`/`DB_EXPECTED_MIGRATOR_ROLE` substituted in before handing
+`DB_EXPECTED_ROLE`/`DB_EXPECTED_MIGRATOR_ROLE` substituted in before
 applying it, since `GRANT ... TO` and `CREATE POLICY ... TO` can't bind a
 role name as a query parameter. Renaming the roles later is one environment
 variable, not a grep across every migration file.
@@ -98,8 +100,7 @@ discovery, but it is deliberately excluded from the migrations because it
 creates the migrator role that must already exist before they can run.
 
 Normal versioned migrations live in `db/migrations` and are compiled into the
-migration executable. Follow `db/migrations/README.md` for the required RLS,
-grant, constraint, and indexing pattern.
+migration executable. `AGENTS.md` lists what every table migration needs.
 
 The integration tests intentionally create and drop a fixture table and execute
 hostile SQL. Run them through `cargo run -p rt-dev -- test`; its URLs are fixed
@@ -153,11 +154,11 @@ to the disposable local container and cannot inherit production credentials.
 The articles worker rewrites each feed item with Claude (the Anthropic API,
 `ANTHROPIC_API_KEY`, plus `ANTHROPIC_WORKSPACE_ID` when the key isn't scoped
 to one workspace, and optional `ANTHROPIC_MODEL`). It writes in David's
-voice: `crates/articles/data/david_voice.md` holds his style guide and verbatim
+voice: `crates/articles/data/david_voice.txt` holds his style guide and verbatim
 passages from his book, embedded at build time and sent as a cached system
 prompt. The per-item rules in the rewrite prompt keep him out of the copy
 (byline stays "RealTalk Staff", no "I", no invented numbers). To tune the
-voice, edit `david_voice.md` directly.
+voice, edit `david_voice.txt` directly.
 
 Every ingested article ends with a "Sources" section citing the original
 outlet, headline, date and link (`crates/articles`). It is part

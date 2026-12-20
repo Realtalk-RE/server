@@ -42,6 +42,17 @@ async fn marker_exists(pool: &PgPool, marker: &str) -> bool {
         .unwrap()
 }
 
+async fn policies_and_grants(pool: &PgPool) -> (i64, i64) {
+    sqlx::query_as(
+        "SELECT (SELECT count(*) FROM pg_policies WHERE schemaname = 'app'),
+                (SELECT count(*) FROM information_schema.table_privileges
+                 WHERE table_schema = 'app')",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
 #[tokio::test]
 async fn backup_and_restore_round_trip() {
     let Some([superuser_url]) = support::environment(["TEST_SUPERUSER_DATABASE_URL"]) else {
@@ -54,6 +65,9 @@ async fn backup_and_restore_round_trip() {
         .execute(&pool)
         .await
         .unwrap();
+
+    let protection = policies_and_grants(&pool).await;
+    assert!(protection.0 > 0 && protection.1 > 0, "{protection:?}");
 
     let backup_dir = std::env::temp_dir().join(&marker);
     run_script("backup.sh", Some(&backup_dir), &[&superuser_url]);
@@ -72,6 +86,7 @@ async fn backup_and_restore_round_trip() {
         &[dump.to_str().unwrap(), &superuser_url],
     );
     assert!(marker_exists(&pool, &marker).await);
+    assert_eq!(policies_and_grants(&pool).await, protection);
 
     std::fs::remove_dir_all(backup_dir).unwrap();
 }

@@ -1,18 +1,5 @@
 -- +goose Up
 
--- ============================================================
--- Listings: homes for sale that members post themselves
--- ============================================================
---
--- The map (/map) merges these with third-party listings (RentCast), which
--- are never stored here. Like forum posts, a listing is public: anyone,
--- signed in or out, can read every row. Writes are pinned to
--- app.current_user_id(), so the database itself refuses a listing posted
--- or deleted in someone else's name.
---
--- Every listing links out to where the home is actually listed (Zillow,
--- Redfin, a broker's site...): listing_url is required and https-only.
-
 CREATE TABLE app.listings (
     id              uuid PRIMARY KEY,
     author_id       uuid NOT NULL REFERENCES app.profiles(id) ON DELETE CASCADE,
@@ -37,9 +24,7 @@ CREATE TABLE app.listings (
     created_at      timestamptz NOT NULL DEFAULT now()
 );
 
--- Serves the map's "this market, newest first" search.
 CREATE INDEX listings_market_created_at_idx ON app.listings (market, created_at DESC);
--- The foreign key's cascade, and "my listings".
 CREATE INDEX listings_author_id_idx ON app.listings (author_id);
 
 ALTER TABLE app.listings ENABLE ROW LEVEL SECURITY;
@@ -57,7 +42,6 @@ CREATE POLICY listings_delete ON app.listings
     FOR DELETE TO __APP_ROLE__
     USING (author_id = app.current_user_id());
 
--- No UPDATE yet: editing a listing isn't built.
 GRANT SELECT, INSERT, DELETE ON app.listings TO __APP_ROLE__;
 
 -- +goose Down

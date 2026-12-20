@@ -19,7 +19,7 @@ const MAX_BLOCK_CHARS: usize = 1200;
 const MAX_HEADING_CHARS: usize = 120;
 const MAX_ERROR_BODY_BYTES: usize = 4096;
 const FALLBACK_TOPIC: &str = "Investing";
-const DAVID_VOICE: &str = include_str!("../../data/david_voice.md");
+const DAVID_VOICE: &str = include_str!("../../data/david_voice.txt");
 const PROMPT_TEMPLATE: &str = include_str!("../../data/rewrite_prompt.txt");
 
 #[derive(Debug, thiserror::Error)]

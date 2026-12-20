@@ -1,6 +1,3 @@
--- Administrator bootstrap: run once per database before normal migrations.
--- Passwords are deliberately set out-of-band and never stored here.
-
 DO $roles$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'realtalk_migrator') THEN
@@ -43,8 +40,6 @@ GRANT USAGE, CREATE ON SCHEMA app TO realtalk_migrator;
 GRANT USAGE ON SCHEMA app TO realtalk_app;
 REVOKE CREATE ON SCHEMA app FROM realtalk_app;
 
--- Undo the older broad defaults. Every application table must be granted
--- explicitly only after its RLS policies exist.
 ALTER DEFAULT PRIVILEGES FOR ROLE realtalk_migrator IN SCHEMA public
     REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLES FROM realtalk_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE realtalk_migrator IN SCHEMA public

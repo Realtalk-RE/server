@@ -1,24 +1,5 @@
 -- +goose Up
 
--- ============================================================
--- Landlord tools (canvas artboard 12): manager reviews, price
--- reports, shared deals
--- ============================================================
---
--- Manager reviews (/managers): members add the property managers in their
--- market and rate them - one review per member per manager. Price reports
--- (/prices): what members paid for landlord services, per zip; only the
--- aggregate is ever shown, and only once enough members have reported a
--- service. Shared deals (/share/{token}): a deal a member sends to a
--- partner, readable by anyone holding its unguessable link.
---
--- Reads of managers, reviews and price aggregates are public. Writes are
--- pinned to app.current_user_id(). Individual price reports are visible
--- only to their own author - the API serves aggregates from a SECURITY
--- DEFINER function, so no single member's invoice can be read back.
-
--- ---- managers ---------------------------------------------------------------
-
 CREATE TABLE app.managers (
     id          uuid PRIMARY KEY,
     added_by    uuid NOT NULL REFERENCES app.profiles(id) ON DELETE CASCADE,
@@ -29,7 +10,6 @@ CREATE TABLE app.managers (
     created_at  timestamptz NOT NULL DEFAULT now()
 );
 
--- One listing per company per market, whatever its capitalisation.
 CREATE UNIQUE INDEX managers_market_name_idx ON app.managers (market, lower(name));
 CREATE INDEX managers_added_by_idx ON app.managers (added_by);
 
@@ -75,8 +55,6 @@ CREATE POLICY manager_reviews_delete ON app.manager_reviews
 GRANT SELECT, INSERT ON app.managers TO __APP_ROLE__;
 GRANT SELECT, INSERT, UPDATE, DELETE ON app.manager_reviews TO __APP_ROLE__;
 
--- ---- price reports ------------------------------------------------------------
-
 CREATE TABLE app.price_reports (
     id          uuid PRIMARY KEY,
     author_id   uuid NOT NULL REFERENCES app.accounts(id) ON DELETE CASCADE,
@@ -96,7 +74,6 @@ CREATE INDEX price_reports_author_id_idx ON app.price_reports (author_id);
 ALTER TABLE app.price_reports ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.price_reports FORCE ROW LEVEL SECURITY;
 
--- A member sees only their own reports.
 CREATE POLICY price_reports_select ON app.price_reports
     FOR SELECT TO __APP_ROLE__ USING (author_id = app.current_user_id());
 CREATE POLICY price_reports_insert ON app.price_reports
@@ -106,16 +83,9 @@ CREATE POLICY price_reports_delete ON app.price_reports
 
 GRANT SELECT, INSERT, DELETE ON app.price_reports TO __APP_ROLE__;
 
--- The functions below run as their owner, the migrator. FORCE ROW LEVEL
--- SECURITY applies to the owner too and the migrator is NOBYPASSRLS, so it
--- needs its own read policy; the app role still only sees its own rows.
 CREATE POLICY price_reports_summary ON app.price_reports
     FOR SELECT TO __MIGRATOR_ROLE__ USING (true);
 
--- The only way to read across members' reports: per-service aggregates for
--- one zip, from the last two years, and only for services at least
--- min_reports members have reported. SECURITY DEFINER (see the policy
--- above); it returns no row-level data.
 -- +goose StatementBegin
 CREATE FUNCTION app.price_summary(zip text, min_reports integer)
 RETURNS TABLE (service text, median integer, low integer, high integer, reports integer, latest date)
@@ -137,7 +107,6 @@ AS $$
 $$;
 -- +goose StatementEnd
 
--- Which zips have anything to show, for the zip picker.
 -- +goose StatementBegin
 CREATE FUNCTION app.price_zips(min_reports integer)
 RETURNS TABLE (zip_code text, services integer)
@@ -162,11 +131,8 @@ REVOKE ALL ON FUNCTION app.price_zips(integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app.price_summary(text, integer) TO __APP_ROLE__;
 GRANT EXECUTE ON FUNCTION app.price_zips(integer) TO __APP_ROLE__;
 
--- ---- shared deals -------------------------------------------------------------
-
 CREATE TABLE app.shared_deals (
     id           uuid PRIMARY KEY,
-    -- The link's secret: 22+ url-safe characters from 16 random bytes.
     token        text NOT NULL UNIQUE CHECK (token ~ '^[A-Za-z0-9_-]{22,64}$'),
     author_id    uuid NOT NULL REFERENCES app.accounts(id) ON DELETE CASCADE,
     sender_name  text NOT NULL CHECK (length(sender_name) BETWEEN 1 AND 40),
@@ -186,7 +152,6 @@ CREATE INDEX shared_deals_author_id_idx ON app.shared_deals (author_id);
 ALTER TABLE app.shared_deals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.shared_deals FORCE ROW LEVEL SECURITY;
 
--- Readable by anyone holding the token: the API only ever selects by token.
 CREATE POLICY shared_deals_select ON app.shared_deals
     FOR SELECT TO __APP_ROLE__ USING (expires_at > now() OR author_id = app.current_user_id());
 CREATE POLICY shared_deals_insert ON app.shared_deals

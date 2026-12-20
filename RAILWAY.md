@@ -50,8 +50,8 @@ ALTER ROLE realtalk_app PASSWORD '...';
 ```
 
 Build `DATABASE_URL` and `MIGRATION_DATABASE_URL` from those two passwords
-and Railway's Postgres host — see `db/migrations/README.md` and
-`README.md`'s "Database roles" section for what each role is allowed to do.
+and Railway's Postgres host — see `README.md`'s "Database roles" section
+for what each role is allowed to do.
 Repeat this step whenever you provision a new environment (staging,
 production); it is not part of the versioned migration history, so `migrate`
 will never run it for you.
@@ -81,7 +81,7 @@ Create a Railway service from the same repo. In its settings:
 Redeploy this service whenever a new migration ships. Watch its deploy log
 for the migrations it applied, or that there were none,
 then move to step 4. Because migrations in this repo are append-only and
-additive (see `db/migrations/README.md`), the api service's currently
+additive (see `AGENTS.md`), the api service's currently
 running code keeps working against the new schema even before it redeploys
 — there's no hard ordering requirement, just a preference to apply schema
 changes before the code that depends on them goes live.
@@ -215,7 +215,7 @@ the web app's `/review` page.
 ## 8. Rolling back
 
 A bad deploy of the api service is a normal Railway rollback — redeploy the
-previous build. A bad migration is not: per `db/migrations/README.md`,
+previous build. A bad migration is not: per `AGENTS.md`,
 migrations are append-only, so the fix is always a new forward migration,
 never editing or re-running an old one. `migrate` only exposes
 `up`/`status`/`version` — there is no `down` command to run against
@@ -223,25 +223,3 @@ Railway. Each migration's `-- +goose Down` block exists for local
 development only; in an emergency, write and test the compensating forward
 migration against the disposable test database (`cargo run -p rt-dev -- test`),
 then ship it through the migrate service like any other change.
-
-## 9. First deploy of the Rust server
-
-The Rust server replaced a Go one. Every service deploys on a push to `main`,
-so that push puts it live. Do these first:
-
-1. Get CI passing, including the database tests, on a branch with a pull
-   request.
-2. Deploy that branch to a staging environment with its own database.
-3. Run a Stripe test-mode checkout and webhook.
-4. Sign in with Clerk, then post, react and upload from the web app.
-5. Connect claude.ai to the editor MCP and edit an article.
-6. Clear the old `go build` command from the migrate and articles-worker
-   services.
-
-Rolling back is redeploying the previous Railway deployment. The schema and
-the migration table did not change.
-
-Behaviour that differs from the Go server: JSON request field names are
-case-sensitive; `<`, `>` and `&` are not `\u`-escaped; some 404 and 405
-responses differ; request timeouts differ and a slow response returns 503;
-the editor MCP has no localhost `Host` check; dates for display use UTC.

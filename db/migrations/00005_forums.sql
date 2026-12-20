@@ -1,25 +1,5 @@
 -- +goose Up
 
--- ============================================================
--- Forums: profiles, posts, reactions, reposts, shares, polls
--- ============================================================
---
--- Forum content is public: every signed-in or signed-out viewer can read
--- every post, reaction count and poll result. Writes are tenant data, so
--- every INSERT/UPDATE/DELETE policy below pins the row to
--- app.current_user_id() - the database itself refuses an edit or delete of
--- somebody else's post, reaction, repost, share or vote, independently of
--- the ownership checks in internal/forums.
---
--- Posts and polls reference app.profiles (a post is shown under a handle);
--- reactions, reposts, shares and votes reference app.accounts, which the
--- auth middleware always provisions, so a member can react before they have
--- picked a handle.
-
--- ---- profiles -------------------------------------------------------------
--- The public face of an account in the forum. Handles are unique by
--- constraint, so two concurrent sign-ups can never claim the same one.
-
 CREATE TABLE app.profiles (
     id          uuid PRIMARY KEY REFERENCES app.accounts(id) ON DELETE CASCADE,
     handle      text NOT NULL UNIQUE CHECK (handle ~ '^[a-z0-9_]{2,30}$'),
@@ -27,10 +7,6 @@ CREATE TABLE app.profiles (
     created_at  timestamptz NOT NULL DEFAULT now(),
     updated_at  timestamptz NOT NULL DEFAULT now()
 );
-
--- ---- posts ----------------------------------------------------------------
--- A reply is a post with a parent; "Add to thread" is a chain of replies by
--- the same author. Deleting a post deletes its replies with it.
 
 CREATE TABLE app.posts (
     id               uuid PRIMARY KEY,
@@ -50,9 +26,6 @@ CREATE INDEX posts_author_id_idx ON app.posts (author_id);
 CREATE INDEX posts_parent_id_created_at_idx ON app.posts (parent_id, created_at);
 CREATE INDEX posts_feed_idx ON app.posts (created_at DESC, id DESC) WHERE parent_id IS NULL;
 
--- ---- reactions ------------------------------------------------------------
--- One reaction per account per post; changing it is an UPDATE of kind.
-
 CREATE TABLE app.reactions (
     id          uuid PRIMARY KEY,
     post_id     uuid NOT NULL REFERENCES app.posts(id) ON DELETE CASCADE,
@@ -64,8 +37,6 @@ CREATE TABLE app.reactions (
 
 CREATE INDEX reactions_account_id_idx ON app.reactions (account_id);
 
--- ---- reposts and shares ---------------------------------------------------
-
 CREATE TABLE app.reposts (
     id          uuid PRIMARY KEY,
     post_id     uuid NOT NULL REFERENCES app.posts(id) ON DELETE CASCADE,
@@ -76,8 +47,6 @@ CREATE TABLE app.reposts (
 
 CREATE INDEX reposts_account_id_idx ON app.reposts (account_id);
 
--- A share is counted once per account, so the count can't be inflated by
--- tapping Share repeatedly.
 CREATE TABLE app.shares (
     id          uuid PRIMARY KEY,
     post_id     uuid NOT NULL REFERENCES app.posts(id) ON DELETE CASCADE,
@@ -87,8 +56,6 @@ CREATE TABLE app.shares (
 );
 
 CREATE INDEX shares_account_id_idx ON app.shares (account_id);
-
--- ---- polls ----------------------------------------------------------------
 
 CREATE TABLE app.polls (
     id          uuid PRIMARY KEY,
@@ -111,9 +78,6 @@ CREATE TABLE app.poll_options (
 
 CREATE INDEX poll_options_author_id_idx ON app.poll_options (author_id);
 
--- (poll_id, id) is unique so a vote's option can be pinned to its own poll
--- by a composite foreign key - a vote can never point at another poll's
--- option.
 CREATE UNIQUE INDEX poll_options_poll_id_id_idx ON app.poll_options (poll_id, id);
 
 CREATE TABLE app.poll_votes (
@@ -128,10 +92,6 @@ CREATE TABLE app.poll_votes (
 
 CREATE INDEX poll_votes_option_id_idx ON app.poll_votes (option_id);
 CREATE INDEX poll_votes_account_id_idx ON app.poll_votes (account_id);
-
--- ============================================================
--- Row level security
--- ============================================================
 
 ALTER TABLE app.profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.profiles FORCE ROW LEVEL SECURITY;
@@ -150,8 +110,6 @@ ALTER TABLE app.poll_options FORCE ROW LEVEL SECURITY;
 ALTER TABLE app.poll_votes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.poll_votes FORCE ROW LEVEL SECURITY;
 
--- ---- profiles -------------------------------------------------------------
-
 CREATE POLICY profiles_select ON app.profiles
     FOR SELECT TO __APP_ROLE__
     USING (true);
@@ -164,8 +122,6 @@ CREATE POLICY profiles_update ON app.profiles
     FOR UPDATE TO __APP_ROLE__
     USING (id = app.current_user_id())
     WITH CHECK (id = app.current_user_id());
-
--- ---- posts ----------------------------------------------------------------
 
 CREATE POLICY posts_select ON app.posts
     FOR SELECT TO __APP_ROLE__
@@ -184,8 +140,6 @@ CREATE POLICY posts_delete ON app.posts
     FOR DELETE TO __APP_ROLE__
     USING (author_id = app.current_user_id());
 
--- ---- reactions ------------------------------------------------------------
-
 CREATE POLICY reactions_select ON app.reactions
     FOR SELECT TO __APP_ROLE__
     USING (true);
@@ -203,8 +157,6 @@ CREATE POLICY reactions_delete ON app.reactions
     FOR DELETE TO __APP_ROLE__
     USING (account_id = app.current_user_id());
 
--- ---- reposts --------------------------------------------------------------
-
 CREATE POLICY reposts_select ON app.reposts
     FOR SELECT TO __APP_ROLE__
     USING (true);
@@ -217,8 +169,6 @@ CREATE POLICY reposts_delete ON app.reposts
     FOR DELETE TO __APP_ROLE__
     USING (account_id = app.current_user_id());
 
--- ---- shares ---------------------------------------------------------------
-
 CREATE POLICY shares_select ON app.shares
     FOR SELECT TO __APP_ROLE__
     USING (true);
@@ -226,8 +176,6 @@ CREATE POLICY shares_select ON app.shares
 CREATE POLICY shares_insert ON app.shares
     FOR INSERT TO __APP_ROLE__
     WITH CHECK (account_id = app.current_user_id());
-
--- ---- polls ----------------------------------------------------------------
 
 CREATE POLICY polls_select ON app.polls
     FOR SELECT TO __APP_ROLE__
@@ -261,10 +209,6 @@ CREATE POLICY poll_votes_update ON app.poll_votes
 CREATE POLICY poll_votes_delete ON app.poll_votes
     FOR DELETE TO __APP_ROLE__
     USING (account_id = app.current_user_id());
-
--- ============================================================
--- Grants
--- ============================================================
 
 GRANT SELECT, INSERT, UPDATE ON app.profiles TO __APP_ROLE__;
 GRANT SELECT, INSERT, UPDATE, DELETE ON app.posts TO __APP_ROLE__;

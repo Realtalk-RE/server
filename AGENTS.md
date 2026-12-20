@@ -5,16 +5,15 @@
 Each domain is one crate in `crates/<domain>` with four layers. Omit a layer
 that would be empty.
 
-| Layer | Holds | May use |
-|---|---|---|
-| `domain` | types, errors, constants, pure rules | nothing outside itself |
-| `application` | use cases and the port traits they need | `domain` |
-| `integration` | HTTP routes and third-party clients | `application`, `domain` |
-| `storage` | Postgres, object storage, embedded data | `application`, `domain` |
+| Layer | Holds |
+|---|---|
+| `domain` | types, errors, constants, pure rules |
+| `application` | use cases and the port traits they need |
+| `integration` | HTTP routes and third-party clients |
+| `storage` | Postgres, object storage, embedded data |
 
-`integration` and `storage` never use each other. `domain` and `application`
-never import `sqlx`, `axum` or `reqwest`. `crates/dev/tests/layers.rs` fails
-the build when a boundary is crossed.
+`crates/dev/tests/layers.rs` lists what each layer may not import and fails
+when a boundary is crossed.
 
 `lib.rs` declares the modules and re-exports what other crates need.
 
@@ -33,33 +32,34 @@ the build when a boundary is crossed.
 
 ## Conventions
 
-- No code comments.
 - Authentication is applied by the server, per route group. Domain routers
   never add their own.
 - Read request bodies with `web::read_body` and an explicit limit.
 - Services take dependencies as `Arc<dyn Trait>`. Inject clocks and id
   generators.
-- A new route goes into the tables in `crates/server/tests/routes.rs`.
+- A new route goes into the tables in `crates/server/tests/routes.rs`. The
+  test checks the routes it lists; it does not notice a path left out.
 
 ## Database
 
 - Every query that reads or writes user-owned data runs through
   `db::user_tx`. Never query user-owned tables on a raw pool connection.
 - Use parameterized SQL only. Never build SQL by concatenating values.
-- List columns explicitly. Do not use `SELECT *`.
 - Use `NULLIF($n, '')` to turn empty optional strings into `NULL`.
 - Provision a missing `app.accounts` row at the start of a user transaction
   (`INSERT ... ON CONFLICT (id) DO NOTHING`) before writing rows that reference
   it.
-- Follow `db/migrations/README.md` for every table migration: `app` schema,
-  UUID primary key, explicit constraints, indexes, forced row-level security,
-  command-specific policies, explicit grants, and no elevated privileges.
-- The app and migrator role names are never literals in migration SQL. Write
-  `__APP_ROLE__`/`__MIGRATOR_ROLE__`; `migrate` renders every embedded
-  migration, substituting the configured `DB_EXPECTED_ROLE`/`DB_EXPECTED_MIGRATOR_ROLE`
-  values before applying the SQL. `db/bootstrap/` and `db/test/` SQL
-  run through `psql` directly instead, so they take literal role
-  names supplied on the `psql` command line, not the placeholders.
+- A table migration gives every column explicit `NOT NULL`, foreign-key,
+  unique and check constraints, indexes its foreign keys and expected
+  filters, writes one policy per command with both `USING` and `WITH CHECK`
+  on updates, and grants only the operations the API needs. Forced row-level
+  security, an app-role policy on every table, write policies pinned to
+  `app.current_user_id()` and the ban on elevated grants are checked by
+  `crates/core/tests/security.rs` and `crates/core/tests/schema.rs`.
+- Write `__APP_ROLE__`/`__MIGRATOR_ROLE__` in migration SQL; `migrate`
+  substitutes `DB_EXPECTED_ROLE`/`DB_EXPECTED_MIGRATOR_ROLE` before applying
+  it. `db/bootstrap/` and `db/test/` run through `psql` and use literal role
+  names.
 - Migrations are append-only. Fix a bad migration with a new migration.
 - Fetch a collection with one query (`WHERE id = ANY($1)` or a join), never
   by looping a per-row query over results from an earlier query — that is an
@@ -83,18 +83,11 @@ cargo test --workspace
 ```
 
 Database tests skip unless `TEST_DATABASE_URL` and its companions are set. CI
-sets them with `cargo run -p rt-dev -- test`.
+sets them with `cargo run -p rt-dev -- test`. `crates/dev/tests/repository.rs`
+fails on any comment in a tracked Rust, SQL, shell, TOML, YAML or Dockerfile,
+on a literal role name in a migration and on `SELECT *` outside tests.
 
-## Shared rules
-
-The hub `AGENTS.md` (`../../AGENTS.md` from this repo root, or https://github.com/Realtalk-RE/realtalk) is the master copy of the shared rules and production warnings. This file carries what Codex and Gemini need when they are opened inside this repo alone.
-
-- Build no UI here; design lives in `../../systems/design`.
-- Add no new dependency without a clear need.
-- Before calling work done, run `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo run -p rt-dev -- test`.
-- Update docs in the same change when behavior changes, and delete docs that become wrong.
-- Never expose credentials. Keys live in the git-ignored `.env`. Do not read, print, copy or commit it.
-- Ask before any destructive action, any production action, and any push.
+The hub `AGENTS.md` (`../../AGENTS.md` from this repo root, or https://github.com/Realtalk-RE/realtalk) is the master copy of the shared engineering rules and production warnings.
 
 ## Production warnings
 
