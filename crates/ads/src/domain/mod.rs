@@ -1,4 +1,5 @@
 pub(crate) mod go_url;
+pub(crate) mod house;
 
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
@@ -158,34 +159,62 @@ pub(crate) struct ValidAd {
     pub topic: Topic,
 }
 
-pub(crate) fn validate_ad_input(input: &NewAd) -> Result<ValidAd, AdError> {
-    let topic =
-        Topic::parse(&input.topic).map_err(|error| AdError::InvalidAd(error.to_string()))?;
-    let cleaned = ValidAd {
-        headline: input.headline.trim().to_string(),
-        body: input.body.trim().to_string(),
-        cta: input.cta.trim().to_string(),
-        url: input.url.trim().to_string(),
-        topic,
-    };
-    for (name, value, max) in [
-        ("headline", &cleaned.headline, MAX_HEADLINE_LENGTH),
-        ("body", &cleaned.body, MAX_BODY_LENGTH),
-        ("button label", &cleaned.cta, MAX_CTA_LENGTH),
-    ] {
-        let length = value.chars().count();
-        if length == 0 || length > max {
-            return Err(AdError::InvalidAd(format!(
-                "{name} must be 1 to {max} characters"
-            )));
-        }
+pub(crate) struct AdText<'a> {
+    pub headline: &'a str,
+    pub body: &'a str,
+    pub cta: &'a str,
+    pub url: &'a str,
+}
+
+pub(crate) struct CleanAdText {
+    pub headline: String,
+    pub body: String,
+    pub cta: String,
+    pub url: String,
+}
+
+pub(crate) fn clean_text(name: &str, value: &str, max: usize) -> Result<String, AdError> {
+    let value = value.trim();
+    let length = value.chars().count();
+    if length == 0 || length > max {
+        return Err(AdError::InvalidAd(format!(
+            "{name} must be 1 to {max} characters"
+        )));
     }
+    Ok(value.to_string())
+}
+
+pub(crate) fn clean_ad_text(input: &AdText<'_>) -> Result<CleanAdText, AdError> {
+    let cleaned = CleanAdText {
+        headline: clean_text("headline", input.headline, MAX_HEADLINE_LENGTH)?,
+        body: clean_text("body", input.body, MAX_BODY_LENGTH)?,
+        cta: clean_text("button label", input.cta, MAX_CTA_LENGTH)?,
+        url: input.url.trim().to_string(),
+    };
     if !is_https_url(&cleaned.url) {
         return Err(AdError::InvalidAd(
             "link must be a full https address".into(),
         ));
     }
     Ok(cleaned)
+}
+
+pub(crate) fn validate_ad_input(input: &NewAd) -> Result<ValidAd, AdError> {
+    let topic =
+        Topic::parse(&input.topic).map_err(|error| AdError::InvalidAd(error.to_string()))?;
+    let text = clean_ad_text(&AdText {
+        headline: &input.headline,
+        body: &input.body,
+        cta: &input.cta,
+        url: &input.url,
+    })?;
+    Ok(ValidAd {
+        headline: text.headline,
+        body: text.body,
+        cta: text.cta,
+        url: text.url,
+        topic,
+    })
 }
 
 fn is_https_url(value: &str) -> bool {
