@@ -50,7 +50,7 @@ ALTER ROLE realtalk_app PASSWORD '...';
 ```
 
 Build `DATABASE_URL` and `MIGRATION_DATABASE_URL` from those two passwords
-and Railway's Postgres host — see `README.md`'s "Database roles" section
+and Railway's Postgres host — see section 9
 for what each role is allowed to do.
 Repeat this step whenever you provision a new environment (staging,
 production); it is not part of the versioned migration history, so `migrate`
@@ -223,3 +223,106 @@ Railway. Each migration's `-- +goose Down` block exists for local
 development only; in an emergency, write and test the compensating forward
 migration against the disposable test database (`cargo run -p rt-dev -- test`),
 then ship it through the migrate service like any other change.
+
+## 9. Database roles
+
+- The app role (`DB_EXPECTED_ROLE`, `realtalk_app` by default) is the API
+  runtime role. It cannot create schemas or tables, own objects, change RLS,
+  truncate tables, or assume the migration role.
+- The migrator role (`DB_EXPECTED_MIGRATOR_ROLE`, `realtalk_migrator` by
+  default) owns the `app` schema and applies reviewed schema migrations. The
+  migration command refuses any other database role.
+
+The API verifies `current_user` at startup and refuses to start unless it is
+connected as the configured app role.
+
+Both role names are environment variables, not literals baked into the
+database: `db/bootstrap/001_roles_and_schema.sql` creates whatever roles the
+administrator names when running it, and the `migrate` binary renders every
+embedded migration with
+`DB_EXPECTED_ROLE`/`DB_EXPECTED_MIGRATOR_ROLE` substituted in before
+applying it, since `GRANT ... TO` and `CREATE POLICY ... TO` can't bind a
+role name as a query parameter. Renaming the roles later is one environment
+variable, not a grep across every migration file.
+
+## 10. Settings
+
+- `DATABASE_URL`: runtime connection URL for the app role
+- `MIGRATION_DATABASE_URL`: migration URL for the migrator role
+- `DB_EXPECTED_ROLE`: the app role name, e.g. `realtalk_app`. The running
+  server refuses to start unless `current_user` matches this. Migrations
+  also read it, substituting it into every `GRANT`/`CREATE POLICY ... TO`
+  statement — see section 9.
+- `DB_EXPECTED_MIGRATOR_ROLE`: the migrator role name, e.g.
+  `realtalk_migrator`. `migrate` refuses to run unless connected as this
+  role, and substitutes it the same way `DB_EXPECTED_ROLE` is substituted.
+- `DB_APPLICATION_NAME`: shown in PostgreSQL logs/monitoring; defaults to
+  `api`.
+- `DB_MAX_CONNS=5` initially; total across replicas must remain below the role's
+  20-connection limit
+- `CLERK_SECRET_KEY`: Clerk secret key. The API verifies each bearer token
+  with it and maps the Clerk user ID to a stable `app.accounts` row on first
+  use.
+- `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`,
+  `S3_REGION` (optional, defaults to `auto`): any S3-compatible bucket
+  (Cloudflare R2, Railway, AWS) that stores article pictures and mirrored
+  listing photos. Set all four required ones to turn that on; set none to leave
+  it off. Setting only some fails startup and names the missing ones.
+  `S3_FORCE_PATH_STYLE=true` is only for older Railway buckets whose
+  Credentials tab asks for path-style URLs.
+- `GUIDES_S3_ENDPOINT`, `GUIDES_S3_BUCKET`, `GUIDES_S3_ACCESS_KEY_ID`,
+  `GUIDES_S3_SECRET_ACCESS_KEY`, `GUIDES_S3_REGION` (optional, defaults to
+  `auto`): the private bucket holding the free guide PDFs.
+  `GET /api/v1/guides/{id}/link` returns a five-minute signed download link.
+  Set the four required ones to turn it on; set none and the route answers 503.
+- `PORT`: HTTP port
+- `STRIPE_PRICE_ID_MONTHLY`, `STRIPE_PRICE_ID_YEARLY`: the only two Stripe
+  Price IDs the subscription checkout accepts. Leave both unset to accept any
+  subscription price ID.
+- `YOUTUBE_CHANNEL_ID`: the masthead live banner shows only while this channel
+  is live on YouTube. Unset = never live.
+- `RENTCAST_API_KEY`: RentCast (rentcast.io) adds active for-sale listings to
+  the map next to member-posted ones. Unset = member listings only. The free
+  plan is 50 requests a month; the server caches each market's search for 24
+  hours and each rent estimate for 30 days.
+- `BRIDGE_SERVER_TOKEN`, `BRIDGE_DATASET_ID`: the Bridge Interactive
+  (bridgeinteractive.com) MLS feed supplies the listing photo when a member
+  looks up a property. Needs an MLS-approved server token and dataset ID.
+  `BRIDGE_PHOTO_HOSTS` is a comma list of extra photo CDN hosts the MLS uses.
+  Unset = the photo is read from the pasted Zillow, Realtor.com or Redfin page.
+
+- `ARTICLE_REVIEWERS` / `ARTICLE_EDITOR_EMAILS`: who may review and edit
+  articles, by Clerk user ID or verified email. Unset = nobody.
+- `MCP_AUTHORIZATION_SERVER`, `MCP_RESOURCE_URL`, `SITE_URL`: the editor MCP
+  (see below). Without `MCP_AUTHORIZATION_SERVER`, `/mcp` is not mounted.
+- `SITE_URL` is also the base for article picture links
+  (`SITE_URL/api/v1/article-images/...`), because the web site forwards `/api`
+  to this server. Without it, picture links fall back to `BASE_URL`. Set it to
+  `https://www.realtalkrealestate.com` on both the api and the articles worker:
+  `api.realtalkrealestate.com` has no DNS record, so links built from
+  `BASE_URL` don't load.
+
+## 11. Editor MCP
+
+`/mcp` is a Model Context Protocol server (streamable HTTP, stateless) that
+lets an editor's Claude read and edit articles: list, get, update, change
+status, and list or restore revisions (`crates/editormcp`).
+
+- **Sign-in is Clerk OAuth.** `/.well-known/oauth-protected-resource/mcp`
+  names the Clerk Frontend API (`MCP_AUTHORIZATION_SERVER`) as the
+  authorization server. Each request's bearer token is checked with Clerk's
+  `oauth_applications/access_tokens/verify` API. Clerk's dashboard must
+  have OAuth applications with dynamic client registration turned on, so
+  claude.ai can register itself.
+- **Only editors get in.** After the token check, the Clerk user must pass
+  the same editor check as the site's Edit button (`ARTICLE_EDITOR_EMAILS` /
+  `ARTICLE_REVIEWERS`). Everyone else gets 403.
+- **Same rules as the site.** MCP edits go through
+  the articles editorial service, which runs the same checks as the site's
+  edit route.
+- **Every edit is undoable.** Saving copies the old words into
+  `app.article_revisions` in the same transaction, recording who edited and
+  whether it was on the site or through Claude.
+- **No new articles.** The source link, outlet and sentiment can't be
+  changed, and articles can't be created, because stories come from
+  the articles worker.

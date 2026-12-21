@@ -74,6 +74,70 @@ when a boundary is crossed.
   signups from ever claiming the same identity. A read in the server, however
   careful, cannot see another transaction's uncommitted write.
 
+## Developer command
+
+The repository has one developer command:
+
+```sh
+cargo run -p rt-dev -- setup
+cargo run -p rt-dev -- migrate
+cargo run -p rt-dev -- migration-status
+cargo run -p rt-dev -- test
+cargo run -p rt-dev -- run
+cargo run -p rt-dev -- mock
+```
+
+`setup` creates an ignored `.env` from `.env.example` only when `.env` does
+not already exist. It never overwrites credentials. The binaries do not load
+`.env` themselves; the developer command exports it before running the API or
+migrations.
+
+Other binaries:
+
+```sh
+cargo run -p rt-server --bin articles-worker -- --dry-run
+cargo run -p rt-server --bin article-digest
+cargo run -p rt-server --bin listing-photos-backfill
+cargo run -p rt-market --bin schoolsdata
+```
+
+`test` needs Docker. It creates a disposable PostgreSQL container, bootstraps the
+roles, applies every migration, runs every test and removes the container. It
+never reads `.env`: it overrides every database URL with a loopback one, so a
+production URL in your shell or `.env` cannot be used by tests.
+
+## Mock articles on localhost
+
+`cargo run -p rt-dev -- mock` runs the API on port 8090 with made-up articles
+from `db/mock/articles.sql`. It needs Apple's `container` tool. It starts a
+disposable PostgreSQL container on `127.0.0.1:55433`, applies every migration,
+loads the articles and starts the server. Stopping it deletes the container.
+
+`YOUTUBE_API_KEY` is the only value it takes from `.env`, so podcasts load;
+without it they are empty. It passes on nothing else from `.env` and none of
+your shell's credentials, so it cannot reach the production database. The
+Clerk, Stripe and Resend keys are placeholders: reading articles works,
+signing in does not.
+The port differs from `run` (8080), so both can be up at once. To see the
+articles on the web site, start the hub's `web-mock` preview
+(`.claude/launch.json`) and open http://localhost:5200. Plain `pnpm dev` still
+forwards `/api` to port 8080.
+
+## Article voice
+
+The articles worker rewrites each feed item with Claude (the Anthropic API,
+`ANTHROPIC_API_KEY`, plus `ANTHROPIC_WORKSPACE_ID` when the key isn't scoped
+to one workspace, and optional `ANTHROPIC_MODEL`). It writes in David's
+voice: `crates/articles/data/david_voice.txt` holds his style guide and verbatim
+passages from his book, embedded at build time and sent as a cached system
+prompt. The per-item rules in the rewrite prompt keep him out of the copy
+(byline stays "RealTalk Staff", no "I", no invented numbers). To tune the
+voice, edit `david_voice.txt` directly.
+
+Every ingested article ends with a "Sources" section citing the original
+outlet, headline, date and link (`crates/articles`). It is part
+of the stored body, so editors see it and can adjust it like any paragraph.
+
 ## Checks
 
 ```sh
