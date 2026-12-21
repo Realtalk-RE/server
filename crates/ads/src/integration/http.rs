@@ -177,7 +177,7 @@ fn parse_request<T: DeserializeOwned + Default>(body: &[u8]) -> Result<T, &'stat
     Ok(request)
 }
 
-async fn decode<T: DeserializeOwned + Default>(body: Body) -> Result<T, Response> {
+pub(super) async fn decode<T: DeserializeOwned + Default>(body: Body) -> Result<T, Response> {
     let parsed = match web::read_body(body, MAX_REQUEST_BYTES).await {
         Ok(bytes) => parse_request(&bytes),
         Err(_) => Err(INVALID_JSON),
@@ -185,7 +185,7 @@ async fn decode<T: DeserializeOwned + Default>(body: Body) -> Result<T, Response
     parsed.map_err(|message| web::error(StatusCode::BAD_REQUEST, message))
 }
 
-fn require_user(viewer: &Viewer) -> Result<Uuid, Response> {
+pub(super) fn require_user(viewer: &Viewer) -> Result<Uuid, Response> {
     viewer
         .user_id()
         .ok_or_else(|| web::error(StatusCode::UNAUTHORIZED, "authentication required"))
@@ -206,11 +206,11 @@ fn not_found() -> Response {
     web::error(StatusCode::NOT_FOUND, "ad not found")
 }
 
-fn parse_ad_id(raw: &str) -> Result<Uuid, Response> {
+pub(super) fn parse_ad_id(raw: &str) -> Result<Uuid, Response> {
     Uuid::parse_str(raw).map_err(|_| not_found())
 }
 
-fn ad_error(action: &str, error: AdError) -> Response {
+pub(super) fn ad_error(action: &str, error: AdError) -> Response {
     match error {
         AdError::InvalidAd(_)
         | AdError::InvalidTopUp(_)
@@ -228,14 +228,14 @@ fn ad_error(action: &str, error: AdError) -> Response {
     }
 }
 
-fn no_store(mut response: Response) -> Response {
+pub(super) fn no_store(mut response: Response) -> Response {
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
 }
 
-fn query_value(query: Option<&str>, name: &str) -> String {
+pub(super) fn query_value(query: Option<&str>, name: &str) -> String {
     url::form_urlencoded::parse(query.unwrap_or_default().as_bytes())
         .find(|(key, _)| key == name)
         .map(|(_, value)| value.into_owned())
@@ -283,7 +283,7 @@ fn escape_html(value: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-fn found(method: &Method, target: &str) -> Response {
+pub(super) fn found(method: &Method, target: &str) -> Response {
     let location = match HeaderValue::from_str(&escape_non_ascii(target)) {
         Ok(location) => location,
         Err(error) => {

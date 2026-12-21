@@ -7,6 +7,7 @@ const WRITES_OPEN_TO_EVERY_CALLER: &[&str] = &[
     "article_revisions_insert",
     "articles_insert",
     "articles_update",
+    "house_ad_events_insert",
     "page_visits_insert",
     "post_views_insert",
     "youtube_playlist_syncs_insert",

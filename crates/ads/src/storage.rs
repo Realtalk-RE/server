@@ -1,3 +1,5 @@
+pub(crate) mod house;
+
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use rt_core::db;

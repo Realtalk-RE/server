@@ -131,6 +131,10 @@ fn mount_payments(
         Arc::new(SharedEditors(editors.clone())),
         Arc::new(move |headers| return_origin.return_origin(headers)),
     ));
+    let house_ads = Arc::new(rt_ads::HouseAdHandler::new(
+        rt_ads::HouseAdService::new(Arc::new(rt_ads::PostgresHouseAdStore::new(pool.clone()))),
+        Arc::new(SharedEditors(editors.clone())),
+    ));
     let preferences = Arc::new(rt_notifications::PreferencesHandler::new(Arc::new(
         rt_notifications::PostgresPreferenceStore::new(pool.clone()),
     )));
@@ -151,6 +155,11 @@ fn mount_payments(
     add(&mut groups.open, rt_ads::public_routes(ads.clone()));
     add(&mut groups.required_auth, rt_payments::routes(payments));
     add(&mut groups.required_auth, rt_ads::routes(ads));
+    add(
+        &mut groups.open,
+        rt_ads::house_public_routes(house_ads.clone()),
+    );
+    add(&mut groups.required_auth, rt_ads::house_routes(house_ads));
     add(
         &mut groups.required_auth,
         rt_notifications::routes(preferences),
