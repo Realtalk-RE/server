@@ -137,6 +137,20 @@ to the disposable local container and cannot inherit production credentials.
   `GET /api/v1/guides/{id}/link` returns a five-minute signed download link.
   Set the four required ones to turn it on; set none and the route answers 503.
 - `PORT`: HTTP port
+- `STRIPE_PRICE_ID_MONTHLY`, `STRIPE_PRICE_ID_YEARLY`: the only two Stripe
+  Price IDs the subscription checkout accepts. Leave both unset to accept any
+  subscription price ID.
+- `YOUTUBE_CHANNEL_ID`: the masthead live banner shows only while this channel
+  is live on YouTube. Unset = never live.
+- `RENTCAST_API_KEY`: RentCast (rentcast.io) adds active for-sale listings to
+  the map next to member-posted ones. Unset = member listings only. The free
+  plan is 50 requests a month; the server caches each market's search for 24
+  hours and each rent estimate for 30 days.
+- `BRIDGE_SERVER_TOKEN`, `BRIDGE_DATASET_ID`: the Bridge Interactive
+  (bridgeinteractive.com) MLS feed supplies the listing photo when a member
+  looks up a property. Needs an MLS-approved server token and dataset ID.
+  `BRIDGE_PHOTO_HOSTS` is a comma list of extra photo CDN hosts the MLS uses.
+  Unset = the photo is read from the pasted Zillow, Realtor.com or Redfin page.
 
 - `ARTICLE_REVIEWERS` / `ARTICLE_EDITOR_EMAILS`: who may review and edit
   articles, by Clerk user ID or verified email. Unset = nobody.

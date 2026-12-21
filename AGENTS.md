@@ -84,7 +84,8 @@ cargo test --workspace
 
 Database tests skip unless `TEST_DATABASE_URL` and its companions are set. CI
 sets them with `cargo run -p rt-dev -- test`. `crates/dev/tests/repository.rs`
-fails on any comment in a tracked Rust, SQL, shell, TOML, YAML or Dockerfile,
+fails on any comment in a tracked Rust, SQL, shell, TOML, YAML, Dockerfile,
+`.env.example` or ignore file,
 on a literal role name in a migration and on `SELECT *` outside tests.
 
 The hub `AGENTS.md` (`../../AGENTS.md` from this repo root, or https://github.com/Realtalk-RE/realtalk) is the master copy of the shared engineering rules and production warnings.

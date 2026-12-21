@@ -37,7 +37,10 @@ fn file_name(path: &str) -> &str {
 
 fn syntax_of(path: &str) -> Option<Syntax> {
     let name = file_name(path);
-    if name == "Dockerfile" {
+    if matches!(
+        name,
+        "Dockerfile" | ".env.example" | ".gitignore" | ".dockerignore"
+    ) {
         return Some(Syntax::Hash);
     }
     match name.rsplit_once('.')?.1 {
