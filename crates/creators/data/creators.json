@@ -1,0 +1,1242 @@
+[
+	{
+		"id": "biggerpockets",
+		"name": "BiggerPockets",
+		"why": "Teaches everyday buy-and-hold, BRRRR, house hacking and deal analysis and explicitly rejects get-rich-quick pitches.",
+		"accounts": [
+			{
+				"platform": "youtube",
+				"handle": "biggerpockets",
+				"url": "https://www.youtube.com/@biggerpockets"
+			},
+			{
+				"platform": "x",
+				"handle": "BiggerPockets",
+				"url": "https://x.com/BiggerPockets"
+			},
+			{
+				"platform": "instagram",
+				"handle": "biggerpockets",
+				"url": "https://www.instagram.com/biggerpockets"
+			},
+			{
+				"platform": "tiktok",
+				"handle": "officialbiggerpockets",
+				"url": "https://www.tiktok.com/@officialbiggerpockets"
+			},
+			{
+				"platform": "threads",
+				"handle": "biggerpockets",
+				"url": "https://www.threads.com/@biggerpockets"
+			},
+			{
+				"platform": "facebook",
+				"handle": "BiggerPockets",
+				"url": "https://www.facebook.com/BiggerPockets"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "biggerpockets",
+				"url": "https://www.linkedin.com/company/biggerpockets"
+			},
+			{
+				"platform": "podcast",
+				"handle": "594419649",
+				"url": "https://podcasts.apple.com/us/podcast/biggerpockets-real-estate-podcast/id594419649",
+				"title": "BiggerPockets Real Estate Podcast"
+			},
+			{
+				"platform": "podcast",
+				"handle": "1499646507",
+				"url": "https://podcasts.apple.com/us/podcast/real-estate-rookie/id1499646507",
+				"title": "Real Estate Rookie"
+			},
+			{
+				"platform": "podcast",
+				"handle": "1615086704",
+				"url": "https://podcasts.apple.com/us/podcast/on-the-market/id1615086704",
+				"title": "On The Market"
+			},
+			{
+				"platform": "blog",
+				"handle": "www.biggerpockets.com",
+				"url": "https://www.biggerpockets.com/blog",
+				"title": "BiggerPockets Blog",
+				"feed": "https://www.biggerpockets.com/blog/feed"
+			}
+		]
+	},
+	{
+		"id": "real-estate-rookie",
+		"name": "Real Estate Rookie (BiggerPockets)",
+		"why": "Walks first-time investors through real deal numbers, financing and tenant basics.",
+		"accounts": [
+			{
+				"platform": "youtube",
+				"handle": "RealEstateRookie",
+				"url": "https://www.youtube.com/@RealEstateRookie"
+			},
+			{
+				"platform": "instagram",
+				"handle": "biggerpocketsrookie",
+				"url": "https://www.instagram.com/biggerpocketsrookie"
+			},
+			{
+				"platform": "facebook",
+				"handle": "BiggerPocketsRookie",
+				"url": "https://www.facebook.com/BiggerPocketsRookie"
+			}
+		]
+	},
+	{
+		"id": "biggerpockets-money",
+		"name": "BiggerPockets Money",
+		"why": "Earn more, spend less and invest the difference, with rentals as one route to financial independence.",
+		"broad": true,
+		"accounts": [
+			{
+				"platform": "youtube",
+				"handle": "BiggerPocketsMoney",
+				"url": "https://www.youtube.com/@BiggerPocketsMoney"
+			},
+			{
+				"platform": "x",
+				"handle": "BPMoneyShow",
+				"url": "https://x.com/BPMoneyShow"
+			},
+			{
+				"platform": "facebook",
+				"handle": "BiggerPocketsMoney",
+				"url": "https://www.facebook.com/BiggerPocketsMoney"
+			},
+			{
+				"platform": "podcast",
+				"handle": "1330225136",
+				"url": "https://podcasts.apple.com/us/podcast/biggerpockets-money/id1330225136",
+				"title": "BiggerPockets Money"
+			}
+		]
+	},
+	{
+		"id": "dave-meyer",
+		"name": "Dave Meyer",
+		"why": "Data-led housing analysis and rental math from the co-author of Real Estate by the Numbers.",
+		"accounts": [
+			{
+				"platform": "instagram",
+				"handle": "thedatadeli",
+				"url": "https://www.instagram.com/thedatadeli"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "dave-meyer-5660846",
+				"url": "https://www.linkedin.com/in/dave-meyer-5660846"
+			}
+		]
+	},
+	{
+		"id": "henry-washington",
+		"name": "Henry Washington",
+		"why": "Built 100+ rentals from a W-2 job by buying below market value and holding.",
+		"broad": true,
+		"accounts": [
+			{
+				"platform": "youtube",
+				"handle": "TheHenryWashington",
+				"url": "https://www.youtube.com/@TheHenryWashington"
+			},
+			{
+				"platform": "instagram",
+				"handle": "thehenrywashington",
+				"url": "https://www.instagram.com/thehenrywashington"
+			},
+			{
+				"platform": "x",
+				"handle": "TheHenryWash",
+				"url": "https://x.com/TheHenryWash"
+			},
+			{
+				"platform": "tiktok",
+				"handle": "thehenrywashington",
+				"url": "https://www.tiktok.com/@thehenrywashington"
+			},
+			{
+				"platform": "threads",
+				"handle": "thehenrywashington",
+				"url": "https://www.threads.com/@thehenrywashington"
+			},
+			{
+				"platform": "facebook",
+				"handle": "TheHenryWashington",
+				"url": "https://www.facebook.com/TheHenryWashington"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "henry-washington-543aa91",
+				"url": "https://www.linkedin.com/in/henry-washington-543aa91"
+			}
+		]
+	},
+	{
+		"id": "tony-j-robinson",
+		"name": "Tony J. Robinson",
+		"why": "Runs short-term rentals as an operating business and co-teaches beginners on Real Estate Rookie.",
+		"accounts": [
+			{
+				"platform": "youtube",
+				"handle": "TheRealEstateRobinsons",
+				"url": "https://www.youtube.com/@TheRealEstateRobinsons"
+			},
+			{
+				"platform": "x",
+				"handle": "TonyJRobinson",
+				"url": "https://x.com/TonyJRobinson"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "tonyjrobinson",
+				"url": "https://www.linkedin.com/in/tonyjrobinson"
+			}
+		]
+	},
+	{
+		"id": "mindy-jensen",
+		"name": "Mindy Jensen",
+		"why": "Live-in flips, frugality and DIY rehab as a slow, repeatable path to financial independence.",
+		"broad": true,
+		"accounts": [
+			{
+				"platform": "instagram",
+				"handle": "mindyatbp",
+				"url": "https://www.instagram.com/mindyatbp"
+			},
+			{
+				"platform": "x",
+				"handle": "MindyatBP",
+				"url": "https://x.com/MindyatBP"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "mindysjensen",
+				"url": "https://www.linkedin.com/in/mindysjensen"
+			}
+		]
+	},
+	{
+		"id": "scott-trench",
+		"name": "Scott Trench",
+		"why": "Set for Life author who pairs aggressive saving with house hacking and low-leverage rentals.",
+		"broad": true,
+		"accounts": [
+			{
+				"platform": "instagram",
+				"handle": "scott_trench",
+				"url": "https://www.instagram.com/scott_trench"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "scott-trench-53056a22",
+				"url": "https://www.linkedin.com/in/scott-trench-53056a22"
+			}
+		]
+	},
+	{
+		"id": "coach-carson",
+		"name": "Chad \"Coach\" Carson",
+		"why": "Small-and-mighty rental investing with conservative debt, clear buy boxes and long holds.",
+		"accounts": [
+			{
+				"platform": "youtube",
+				"handle": "CoachChadCarson",
+				"url": "https://www.youtube.com/@CoachChadCarson"
+			},
+			{
+				"platform": "instagram",
+				"handle": "coachchadcarson",
+				"url": "https://www.instagram.com/coachchadcarson"
+			},
+			{
+				"platform": "x",
+				"handle": "CoachChadCarson",
+				"url": "https://x.com/CoachChadCarson"
+			},
+			{
+				"platform": "threads",
+				"handle": "coachchadcarson",
+				"url": "https://www.threads.com/@coachchadcarson"
+			},
+			{
+				"platform": "facebook",
+				"handle": "coachchadcarson",
+				"url": "https://www.facebook.com/coachchadcarson"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "coachcarson",
+				"url": "https://www.linkedin.com/in/coachcarson"
+			},
+			{
+				"platform": "podcast",
+				"handle": "1448707654",
+				"url": "https://podcasts.apple.com/us/podcast/real-estate-investing-with-coach-carson/id1448707654",
+				"title": "Real Estate Investing with Coach Carson"
+			},
+			{
+				"platform": "blog",
+				"handle": "www.coachcarson.com",
+				"url": "https://www.coachcarson.com/blog/",
+				"title": "Coach Carson: Rentals & Landlording"
+			}
+		]
+	},
+	{
+		"id": "co-living-show",
+		"name": "The Co-Living Show (Craig Curelop and Miller McSwain)",
+		"why": "House hacking and rent-by-the-room taught through underwriting, zoning, operations and tenant selection.",
+		"accounts": [
+			{
+				"platform": "youtube",
+				"handle": "thecolivingshow",
+				"url": "https://www.youtube.com/@thecolivingshow"
+			},
+			{
+				"platform": "instagram",
+				"handle": "millermcswain",
+				"url": "https://www.instagram.com/millermcswain"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "millermcswain",
+				"url": "https://www.linkedin.com/in/millermcswain"
+			}
+		]
+	},
+	{
+		"id": "craig-curelop",
+		"name": "Craig Curelop",
+		"why": "Author of The House Hacking Strategy who went from debt to financial independence by house hacking repeatedly.",
+		"accounts": [
+			{
+				"platform": "instagram",
+				"handle": "craigcurelop",
+				"url": "https://www.instagram.com/craigcurelop"
+			},
+			{
+				"platform": "tiktok",
+				"handle": "thefiguy",
+				"url": "https://www.tiktok.com/@thefiguy"
+			},
+			{
+				"platform": "facebook",
+				"handle": "thefiteamre",
+				"url": "https://www.facebook.com/thefiteamre"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "craig-curelop-a6457242",
+				"url": "https://www.linkedin.com/in/craig-curelop-a6457242"
+			},
+			{
+				"platform": "podcast",
+				"handle": "1538674461",
+				"url": "https://podcasts.apple.com/us/podcast/the-co-living-show/id1538674461",
+				"title": "The Co-Living Show"
+			}
+		]
+	},
+	{
+		"id": "sarah-weaver",
+		"name": "Sarah D. Weaver",
+		"why": "30-Day Stay co-author who self-manages a multi-state medium-term rental portfolio with documented systems.",
+		"accounts": [
+			{
+				"platform": "instagram",
+				"handle": "sarahdweaver",
+				"url": "https://www.instagram.com/sarahdweaver"
+			},
+			{
+				"platform": "x",
+				"handle": "sarahdweaver",
+				"url": "https://x.com/sarahdweaver"
+			},
+			{
+				"platform": "facebook",
+				"handle": "sarahdweaverpage",
+				"url": "https://www.facebook.com/sarahdweaverpage"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "sarahdweaver",
+				"url": "https://www.linkedin.com/in/sarahdweaver"
+			}
+		]
+	},
+	{
+		"id": "zeona-mcintyre",
+		"name": "Zeona McIntyre",
+		"why": "Small, high-performing short- and medium-term rental portfolio run as a business.",
+		"broad": true,
+		"accounts": [
+			{
+				"platform": "youtube",
+				"handle": "ZeonaMTR",
+				"url": "https://www.youtube.com/@ZeonaMTR"
+			},
+			{
+				"platform": "instagram",
+				"handle": "zeonamcintyre",
+				"url": "https://www.instagram.com/zeonamcintyre"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "zeona-mcintyre",
+				"url": "https://www.linkedin.com/in/zeona-mcintyre"
+			}
+		]
+	},
+	{
+		"id": "michael-zuber",
+		"name": "Michael Zuber / One Rental at a Time",
+		"why": "Reached financial independence over 15 years by buying one rental at a time inside a strict buy box.",
+		"broad": true,
+		"accounts": [
+			{
+				"platform": "youtube",
+				"handle": "OneRentalataTime",
+				"url": "https://www.youtube.com/@OneRentalataTime"
+			},
+			{
+				"platform": "x",
+				"handle": "1RentalataTime",
+				"url": "https://x.com/1RentalataTime"
+			},
+			{
+				"platform": "tiktok",
+				"handle": "onerentalatatime",
+				"url": "https://www.tiktok.com/@onerentalatatime"
+			},
+			{
+				"platform": "threads",
+				"handle": "onerentalatatime",
+				"url": "https://www.threads.com/@onerentalatatime"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "michaelzuber",
+				"url": "https://www.linkedin.com/in/michaelzuber"
+			},
+			{
+				"platform": "podcast",
+				"handle": "1456199456",
+				"url": "https://podcasts.apple.com/us/podcast/one-rental-at-a-time/id1456199456",
+				"title": "One Rental At A Time"
+			}
+		]
+	},
+	{
+		"id": "dion-mcneeley",
+		"name": "Dion McNeeley",
+		"why": "Debt to financial freedom with under 20 small-multifamily units, simple systems and long holds.",
+		"broad": true,
+		"accounts": [
+			{
+				"platform": "youtube",
+				"handle": "DionTalkFinancialFreedom",
+				"url": "https://www.youtube.com/@DionTalkFinancialFreedom"
+			},
+			{
+				"platform": "instagram",
+				"handle": "dion_talk_financial_freedom",
+				"url": "https://www.instagram.com/dion_talk_financial_freedom"
+			}
+		]
+	},
+	{
+		"id": "the-fi-couple",
+		"name": "The FI Couple (Ali and Josh Lupo)",
+		"why": "House hacked their way out of $100K of debt while living well below their means.",
+		"broad": true,
+		"accounts": [
+			{
+				"platform": "youtube",
+				"handle": "theficouple",
+				"url": "https://www.youtube.com/@theficouple"
+			},
+			{
+				"platform": "instagram",
+				"handle": "theficouple",
+				"url": "https://www.instagram.com/theficouple"
+			},
+			{
+				"platform": "threads",
+				"handle": "theficouple",
+				"url": "https://www.threads.com/@theficouple"
+			},
+			{
+				"platform": "tiktok",
+				"handle": "theficouple",
+				"url": "https://www.tiktok.com/@theficouple"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "the-fi-couple-03038b255",
+				"url": "https://www.linkedin.com/in/the-fi-couple-03038b255"
+			}
+		]
+	},
+	{
+		"id": "j-scott",
+		"name": "J Scott",
+		"why": "Author of the standard books on flipping and rehab costs and co-author of Real Estate by the Numbers.",
+		"accounts": [
+			{
+				"platform": "x",
+				"handle": "jscottinvestor",
+				"url": "https://x.com/jscottinvestor"
+			},
+			{
+				"platform": "instagram",
+				"handle": "jscottinvestor",
+				"url": "https://www.instagram.com/jscottinvestor"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "jscottinvestor",
+				"url": "https://www.linkedin.com/in/jscottinvestor"
+			}
+		]
+	},
+	{
+		"id": "amanda-han",
+		"name": "Amanda Han",
+		"why": "CPA who teaches rental investors legitimate tax planning so more capital stays invested.",
+		"accounts": [
+			{
+				"platform": "instagram",
+				"handle": "amanda_han_cpa",
+				"url": "https://www.instagram.com/amanda_han_cpa"
+			},
+			{
+				"platform": "x",
+				"handle": "AmandaHanCPA",
+				"url": "https://x.com/AmandaHanCPA"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "amandayhan",
+				"url": "https://www.linkedin.com/in/amandayhan"
+			}
+		]
+	},
+	{
+		"id": "brandon-hall",
+		"name": "Brandon Hall, CPA",
+		"why": "Explains rental tax rules, documentation and bookkeeping in plain, numbers-based terms.",
+		"accounts": [
+			{
+				"platform": "youtube",
+				"handle": "bhallcpa",
+				"url": "https://www.youtube.com/@bhallcpa"
+			},
+			{
+				"platform": "x",
+				"handle": "bhallcpa",
+				"url": "https://x.com/bhallcpa"
+			},
+			{
+				"platform": "instagram",
+				"handle": "bhallcpa",
+				"url": "https://www.instagram.com/bhallcpa"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "brandonhallcpa",
+				"url": "https://www.linkedin.com/in/brandonhallcpa"
+			},
+			{
+				"platform": "podcast",
+				"handle": "1125252777",
+				"url": "https://podcasts.apple.com/us/podcast/tax-smart-real-estate-investors-podcast/id1125252777",
+				"title": "Tax Smart Real Estate Investors Podcast"
+			},
+			{
+				"platform": "blog",
+				"handle": "www.therealestatecpa.com",
+				"url": "https://www.therealestatecpa.com/blog/",
+				"title": "Hall CPA Blog"
+			}
+		]
+	},
+	{
+		"id": "natalie-kolodij",
+		"name": "Natalie Kolodij, EA",
+		"why": "Tax educator for landlords who corrects bad tax advice with citations.",
+		"accounts": [
+			{
+				"platform": "x",
+				"handle": "RETaxStrategist",
+				"url": "https://x.com/RETaxStrategist"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "nkolodij",
+				"url": "https://www.linkedin.com/in/nkolodij"
+			}
+		]
+	},
+	{
+		"id": "wiire",
+		"name": "WIIRE (Amelia McGee and Grace Gudenkauf)",
+		"why": "Authors of The Self-Managing Landlord, sharing hands-on rental systems from 55 self-managed units.",
+		"accounts": [
+			{
+				"platform": "instagram",
+				"handle": "wiire.community",
+				"url": "https://www.instagram.com/wiire.community"
+			},
+			{
+				"platform": "facebook",
+				"handle": "wiire.community",
+				"url": "https://www.facebook.com/wiire.community"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "amelia-mcgee-b1a1b464",
+				"url": "https://www.linkedin.com/in/amelia-mcgee-b1a1b464"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "grace-gudenkauf-321186112",
+				"url": "https://www.linkedin.com/in/grace-gudenkauf-321186112"
+			},
+			{
+				"platform": "podcast",
+				"handle": "1633137571",
+				"url": "https://podcasts.apple.com/us/podcast/women-invest-in-real-estate/id1633137571",
+				"title": "Women Invest in Real Estate"
+			}
+		]
+	},
+	{
+		"id": "moses-kagan",
+		"name": "Moses Kagan",
+		"why": "Buys and renovates small apartment buildings with little debt until stabilized, then holds permanently.",
+		"accounts": [
+			{
+				"platform": "youtube",
+				"handle": "Reconvene",
+				"url": "https://www.youtube.com/@Reconvene"
+			},
+			{
+				"platform": "x",
+				"handle": "moseskagan",
+				"url": "https://x.com/moseskagan"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "moses-kagan-2638ab2",
+				"url": "https://www.linkedin.com/in/moses-kagan-2638ab2"
+			}
+		]
+	},
+	{
+		"id": "drew-breneman",
+		"name": "Drew Breneman",
+		"why": "Data-driven multifamily buyer who writes about risk-adjusted returns and deal metrics.",
+		"accounts": [
+			{
+				"platform": "x",
+				"handle": "drewbreneman",
+				"url": "https://x.com/drewbreneman"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "drewbreneman",
+				"url": "https://www.linkedin.com/in/drewbreneman"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "brenemancapital",
+				"url": "https://www.linkedin.com/company/brenemancapital"
+			}
+		]
+	},
+	{
+		"id": "axel-ragnarsson",
+		"name": "Axel Ragnarsson",
+		"why": "Focuses on 10-50 unit multifamily deals and the operations that make them work.",
+		"accounts": [
+			{
+				"platform": "youtube",
+				"handle": "themultifamilyhourpodcast",
+				"url": "https://www.youtube.com/@themultifamilyhourpodcast"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "axelragnarsson",
+				"url": "https://www.linkedin.com/in/axelragnarsson"
+			}
+		]
+	},
+	{
+		"id": "jay-parsons",
+		"name": "Jay Parsons",
+		"why": "Rental housing economist who grounds rent, supply and demand claims in data.",
+		"accounts": [
+			{
+				"platform": "youtube",
+				"handle": "TheRentRollPodcast",
+				"url": "https://www.youtube.com/@TheRentRollPodcast"
+			},
+			{
+				"platform": "x",
+				"handle": "jayparsons",
+				"url": "https://x.com/jayparsons"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "jay-parsons-a7a6656",
+				"url": "https://www.linkedin.com/in/jay-parsons-a7a6656"
+			},
+			{
+				"platform": "podcast",
+				"handle": "1770512765",
+				"url": "https://podcasts.apple.com/us/podcast/the-rent-roll-with-jay-parsons/id1770512765",
+				"title": "The Rent Roll with Jay Parsons"
+			},
+			{
+				"platform": "blog",
+				"handle": "jayparsons.beehiiv.com",
+				"url": "https://jayparsons.beehiiv.com/",
+				"title": "Jay Parsons' Rental Housing Economics",
+				"feed": "https://rss.beehiiv.com/feeds/OthVQJITTO.xml"
+			}
+		]
+	},
+	{
+		"id": "paula-pant",
+		"name": "Paula Pant / Afford Anything",
+		"why": "Rental owner and financial journalist who teaches earning more, spending deliberately and investing the gap.",
+		"broad": true,
+		"accounts": [
+			{
+				"platform": "youtube",
+				"handle": "afford-anything-podcast",
+				"url": "https://www.youtube.com/@afford-anything-podcast"
+			},
+			{
+				"platform": "x",
+				"handle": "AffordAnything",
+				"url": "https://x.com/AffordAnything"
+			},
+			{
+				"platform": "instagram",
+				"handle": "paulapant",
+				"url": "https://www.instagram.com/paulapant"
+			},
+			{
+				"platform": "tiktok",
+				"handle": "paulapant",
+				"url": "https://www.tiktok.com/@paulapant"
+			},
+			{
+				"platform": "facebook",
+				"handle": "AffordAnything",
+				"url": "https://www.facebook.com/AffordAnything"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "paulapant",
+				"url": "https://www.linkedin.com/in/paulapant"
+			},
+			{
+				"platform": "podcast",
+				"handle": "1079598542",
+				"url": "https://podcasts.apple.com/us/podcast/afford-anything-get-smarter-with-money/id1079598542",
+				"title": "Afford Anything"
+			},
+			{
+				"platform": "blog",
+				"handle": "affordanything.com",
+				"url": "https://affordanything.com",
+				"title": "Afford Anything",
+				"feed": "https://affordanything.com/feed/"
+			}
+		]
+	},
+	{
+		"id": "rich-carey",
+		"name": "Rich Carey / Rich on Money",
+		"why": "Air Force retiree who bought 20+ rentals from savings and self-manages them debt-free.",
+		"broad": true,
+		"accounts": [
+			{
+				"platform": "youtube",
+				"handle": "RichonMoney",
+				"url": "https://www.youtube.com/@RichonMoney"
+			},
+			{
+				"platform": "instagram",
+				"handle": "rich_on_money",
+				"url": "https://www.instagram.com/rich_on_money"
+			},
+			{
+				"platform": "x",
+				"handle": "RichonMoney",
+				"url": "https://x.com/RichonMoney"
+			}
+		]
+	},
+	{
+		"id": "dan-lane",
+		"name": "Dan Lane / Rental Income Podcast",
+		"why": "Weekly interviews with ordinary landlords about how their rentals actually perform.",
+		"accounts": [
+			{
+				"platform": "instagram",
+				"handle": "danlane1",
+				"url": "https://www.instagram.com/danlane1"
+			},
+			{
+				"platform": "x",
+				"handle": "danlanepodcast",
+				"url": "https://x.com/danlanepodcast"
+			},
+			{
+				"platform": "podcast",
+				"handle": "920898575",
+				"url": "https://podcasts.apple.com/us/podcast/rental-income-podcast-with-dan-lane/id920898575",
+				"title": "Rental Income Podcast With Dan Lane"
+			}
+		]
+	},
+	{
+		"id": "joe-asamoah",
+		"name": "Dr. Joe Asamoah",
+		"why": "Decades of Section 8 BRRRR rentals in Washington, DC built on quality housing and long-staying tenants.",
+		"accounts": [
+			{
+				"platform": "youtube",
+				"handle": "dr.joeasamoah7503",
+				"url": "https://www.youtube.com/@dr.joeasamoah7503"
+			},
+			{
+				"platform": "instagram",
+				"handle": "drjoeasamoah",
+				"url": "https://www.instagram.com/drjoeasamoah"
+			},
+			{
+				"platform": "x",
+				"handle": "DrJoeAsamoah1",
+				"url": "https://x.com/DrJoeAsamoah1"
+			},
+			{
+				"platform": "facebook",
+				"handle": "drjoeasamoah",
+				"url": "https://www.facebook.com/drjoeasamoah"
+			}
+		]
+	},
+	{
+		"id": "garrett-brown",
+		"name": "Garrett Brown",
+		"why": "BiggerPockets short-term rental host who runs a glamping site as a hospitality business.",
+		"accounts": [
+			{
+				"platform": "youtube",
+				"handle": "GarrettbrownRE",
+				"url": "https://www.youtube.com/@GarrettbrownRE"
+			},
+			{
+				"platform": "tiktok",
+				"handle": "garrettbrownre",
+				"url": "https://www.tiktok.com/@garrettbrownre"
+			},
+			{
+				"platform": "facebook",
+				"handle": "GarrettBrownRE",
+				"url": "https://www.facebook.com/GarrettBrownRE"
+			}
+		]
+	},
+	{
+		"id": "devon-kennard",
+		"name": "Devon Kennard",
+		"why": "NFL veteran who put salary into rentals and private lending under a long-term financial plan.",
+		"broad": true,
+		"accounts": [
+			{
+				"platform": "youtube",
+				"handle": "DevonKennard42",
+				"url": "https://www.youtube.com/@DevonKennard42"
+			},
+			{
+				"platform": "instagram",
+				"handle": "devonkennard",
+				"url": "https://www.instagram.com/devonkennard"
+			},
+			{
+				"platform": "x",
+				"handle": "DevonKennard",
+				"url": "https://x.com/DevonKennard"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "devon-kennard-b1080547",
+				"url": "https://www.linkedin.com/in/devon-kennard-b1080547"
+			}
+		]
+	},
+	{
+		"id": "jonathan-greene",
+		"name": "Jonathan Greene / Zen and the Art of Real Estate Investing",
+		"why": "Mindful, patient investing with 30 years of experience and a focus on long-term wealth.",
+		"accounts": [
+			{
+				"platform": "youtube",
+				"handle": "JonathanGreeneRE",
+				"url": "https://www.youtube.com/@JonathanGreeneRE"
+			},
+			{
+				"platform": "instagram",
+				"handle": "trustgreene",
+				"url": "https://www.instagram.com/trustgreene"
+			},
+			{
+				"platform": "tiktok",
+				"handle": "trustgreene",
+				"url": "https://www.tiktok.com/@trustgreene"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "jonathan-greene-re",
+				"url": "https://www.linkedin.com/in/jonathan-greene-re"
+			},
+			{
+				"platform": "podcast",
+				"handle": "1618352739",
+				"url": "https://podcasts.apple.com/us/podcast/zen-and-the-art-of-real-estate-investing/id1618352739",
+				"title": "Zen and the Art of Real Estate Investing"
+			},
+			{
+				"platform": "blog",
+				"handle": "trustgreene.substack.com",
+				"url": "https://trustgreene.substack.com",
+				"title": "Zen and the Art of Real Estate Investing",
+				"feed": "https://trustgreene.substack.com/feed"
+			}
+		]
+	},
+	{
+		"id": "chris-lopez",
+		"name": "Chris Lopez",
+		"why": "Colorado investor who analyzes real rental and house-hack deals and portfolio return on equity.",
+		"accounts": [
+			{
+				"platform": "youtube",
+				"handle": "BuildingWealthWithRealEstate",
+				"url": "https://www.youtube.com/@BuildingWealthWithRealEstate"
+			},
+			{
+				"platform": "instagram",
+				"handle": "realestatewithchrislopez",
+				"url": "https://www.instagram.com/realestatewithchrislopez"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "christaylorlopez",
+				"url": "https://www.linkedin.com/in/christaylorlopez"
+			},
+			{
+				"platform": "podcast",
+				"handle": "1257314994",
+				"url": "https://podcasts.apple.com/us/podcast/denver-investment-real-estate/id1257314994",
+				"title": "Denver Investment Real Estate"
+			}
+		]
+	},
+	{
+		"id": "remington-lyman",
+		"name": "Remington Lyman",
+		"why": "Columbus investor, broker and property manager who posts small-multifamily deals with rents and prices.",
+		"accounts": [
+			{
+				"platform": "instagram",
+				"handle": "remingtonlyman",
+				"url": "https://www.instagram.com/remingtonlyman"
+			},
+			{
+				"platform": "facebook",
+				"handle": "realtorremington",
+				"url": "https://www.facebook.com/realtorremington"
+			},
+			{
+				"platform": "linkedin",
+				"handle": "remington-lyman",
+				"url": "https://www.linkedin.com/in/remington-lyman"
+			}
+		]
+	},
+	{
+		"id": "your-landlord-resource",
+		"name": "Your Landlord Resource",
+		"why": "Self-managing owners who teach the checklists and systems of running rentals professionally.",
+		"accounts": [
+			{
+				"platform": "youtube",
+				"handle": "yourlandlordresource",
+				"url": "https://www.youtube.com/@yourlandlordresource"
+			},
+			{
+				"platform": "instagram",
+				"handle": "yourlandlordresource",
+				"url": "https://www.instagram.com/yourlandlordresource"
+			},
+			{
+				"platform": "x",
+				"handle": "YourLLResource",
+				"url": "https://x.com/YourLLResource"
+			},
+			{
+				"platform": "facebook",
+				"handle": "YourLandlordResource",
+				"url": "https://www.facebook.com/YourLandlordResource"
+			}
+		]
+	},
+	{
+		"id": "living-off-rentals",
+		"name": "Kirby Atwell (Living Off Rentals)",
+		"why": "Interviews people who live on rental income, with a focus on systems and long-term portfolios.",
+		"accounts": [
+			{
+				"platform": "podcast",
+				"handle": "1498343271",
+				"url": "https://podcasts.apple.com/us/podcast/living-off-rentals/id1498343271",
+				"title": "Living Off Rentals"
+			}
+		]
+	},
+	{
+		"id": "rpoa-hamrick",
+		"name": "Brian Hamrick (Rental Property Owner & Real Estate Investor Podcast)",
+		"why": "A landlord association show with weekly interviews on buying, managing and holding rentals.",
+		"accounts": [
+			{
+				"platform": "podcast",
+				"handle": "1083618984",
+				"url": "https://podcasts.apple.com/us/podcast/rental-property-owner-real-estate-investor-podcast/id1083618984",
+				"title": "Rental Property Owner & Real Estate Investor Podcast"
+			}
+		]
+	},
+	{
+		"id": "smartstay-show",
+		"name": "Jason Muth and Rory Gill (SmartStay Show)",
+		"why": "A longtime host and a real estate attorney cover running short-term rentals legally and well.",
+		"accounts": [
+			{
+				"platform": "podcast",
+				"handle": "1455037748",
+				"url": "https://podcasts.apple.com/us/podcast/smartstay-show-short-term-rental-counsel-airbnb-hosting/id1455037748",
+				"title": "SmartStay Show - Short Term Rental Counsel"
+			}
+		]
+	},
+	{
+		"id": "how-to-money",
+		"name": "Joel Larsgaard and Matt Altmix (How to Money)",
+		"why": "Everyday money habits from hosts who cover rentals; Joel built a slow rental portfolio from a house hack.",
+		"broad": true,
+		"accounts": [
+			{
+				"platform": "podcast",
+				"handle": "1337718773",
+				"url": "https://podcasts.apple.com/us/podcast/how-to-money/id1337718773",
+				"title": "How to Money"
+			}
+		]
+	},
+	{
+		"id": "choosefi",
+		"name": "ChooseFI",
+		"why": "Teaches cutting expenses, saving more and investing the difference, with rentals as one path.",
+		"broad": true,
+		"accounts": [
+			{
+				"platform": "podcast",
+				"handle": "1187770032",
+				"url": "https://podcasts.apple.com/us/podcast/choosefi-financial-independence-podcast/id1187770032",
+				"title": "ChooseFI"
+			}
+		]
+	},
+	{
+		"id": "my-life-as-a-landlord",
+		"name": "Dr. Jennifer Salisbury (My Life As A Landlord)",
+		"why": "Honest, practical answers to day-to-day landlord questions for US and Canadian owners.",
+		"accounts": [
+			{
+				"platform": "podcast",
+				"handle": "1610399416",
+				"url": "https://podcasts.apple.com/us/podcast/my-life-as-a-landlord-rentals-real-estate-investing/id1610399416",
+				"title": "My Life As A Landlord"
+			}
+		]
+	},
+	{
+		"id": "peter-lohmann",
+		"name": "Peter Lohmann",
+		"why": "A property manager who shares the systems, hiring and operations behind a well-run rental company.",
+		"accounts": [
+			{
+				"platform": "podcast",
+				"handle": "1554806227",
+				"url": "https://podcasts.apple.com/us/podcast/peter-lohmanns-podcast/id1554806227",
+				"title": "Peter Lohmann's Podcast"
+			}
+		]
+	},
+	{
+		"id": "financial-samurai",
+		"name": "Sam Dogen (Financial Samurai)",
+		"why": "A longtime landlord who writes openly about owning rentals, saving hard and building passive income.",
+		"broad": true,
+		"accounts": [
+			{
+				"platform": "podcast",
+				"handle": "1324765509",
+				"url": "https://podcasts.apple.com/us/podcast/the-financial-samurai-podcast/id1324765509",
+				"title": "The Financial Samurai Podcast"
+			},
+			{
+				"platform": "blog",
+				"handle": "www.financialsamurai.com",
+				"url": "https://www.financialsamurai.com",
+				"title": "Financial Samurai",
+				"feed": "https://www.financialsamurai.com/feed/"
+			}
+		]
+	},
+	{
+		"id": "james-orr",
+		"name": "James Orr (Real Estate Financial Planner)",
+		"why": "Works through rentals and house hacks with full math, including which returns you can actually spend.",
+		"accounts": [
+			{
+				"platform": "blog",
+				"handle": "refp.substack.com",
+				"url": "https://refp.substack.com",
+				"title": "Real Estate Financial Planner",
+				"feed": "https://refp.substack.com/feed"
+			}
+		]
+	},
+	{
+		"id": "andreas-mueller",
+		"name": "Andreas Mueller (The Skeptical Investor)",
+		"why": "A Nashville agent and investor who weighs market data and small multifamily deals with a skeptical eye.",
+		"accounts": [
+			{
+				"platform": "blog",
+				"handle": "andreasmueller.substack.com",
+				"url": "https://andreasmueller.substack.com",
+				"title": "The Skeptical Investor",
+				"feed": "https://andreasmueller.substack.com/feed"
+			}
+		]
+	},
+	{
+		"id": "dustin-boudreaux",
+		"name": "Dustin Boudreaux",
+		"why": "Built 100-plus rentals while keeping a full-time job and shares the lessons and mistakes.",
+		"accounts": [
+			{
+				"platform": "blog",
+				"handle": "dustinboudreaux.substack.com",
+				"url": "https://dustinboudreaux.substack.com",
+				"title": "Dustin's Substack",
+				"feed": "https://dustinboudreaux.substack.com/feed"
+			}
+		]
+	},
+	{
+		"id": "stephen-husted",
+		"name": "Stephen Husted (Breakthrough Investors)",
+		"why": "An investor and developer who shares real repair costs, reserves and out-of-state rental lessons.",
+		"accounts": [
+			{
+				"platform": "blog",
+				"handle": "stephenhusted.substack.com",
+				"url": "https://stephenhusted.substack.com",
+				"title": "Breakthrough Investors",
+				"feed": "https://stephenhusted.substack.com/feed"
+			}
+		]
+	},
+	{
+		"id": "reddit-realestateinvesting",
+		"name": "r/realestateinvesting",
+		"why": "The largest real estate investing community, with frequent deal reviews and strategy questions.",
+		"accounts": [
+			{
+				"platform": "reddit",
+				"handle": "realestateinvesting",
+				"url": "https://www.reddit.com/r/realestateinvesting/",
+				"title": "r/realestateinvesting"
+			}
+		]
+	},
+	{
+		"id": "reddit-landlord",
+		"name": "r/Landlord",
+		"why": "Landlords trade practical advice on tenants, leases and running rentals.",
+		"accounts": [
+			{
+				"platform": "reddit",
+				"handle": "Landlord",
+				"url": "https://www.reddit.com/r/Landlord/",
+				"title": "r/Landlord"
+			}
+		]
+	},
+	{
+		"id": "reddit-propertymanagement",
+		"name": "r/PropertyManagement",
+		"why": "Operators discuss leasing, maintenance, accounting and tenant retention.",
+		"accounts": [
+			{
+				"platform": "reddit",
+				"handle": "PropertyManagement",
+				"url": "https://www.reddit.com/r/PropertyManagement/",
+				"title": "r/PropertyManagement"
+			}
+		]
+	},
+	{
+		"id": "reddit-houseflipping",
+		"name": "r/HouseFlipping",
+		"why": "Flippers share rehab budgets, case studies and before-and-after results.",
+		"accounts": [
+			{
+				"platform": "reddit",
+				"handle": "HouseFlipping",
+				"url": "https://www.reddit.com/r/HouseFlipping/",
+				"title": "r/HouseFlipping"
+			}
+		]
+	},
+	{
+		"id": "reddit-airbnb-hosts",
+		"name": "r/airbnb_hosts",
+		"why": "Hosts help each other run short-term rentals day to day.",
+		"accounts": [
+			{
+				"platform": "reddit",
+				"handle": "airbnb_hosts",
+				"url": "https://www.reddit.com/r/airbnb_hosts/",
+				"title": "r/airbnb_hosts"
+			}
+		]
+	}
+]

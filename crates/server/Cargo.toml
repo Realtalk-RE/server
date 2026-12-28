@@ -20,6 +20,7 @@ rt-ads.workspace = true
 rt-articles.workspace = true
 rt-auth.workspace = true
 rt-core.workspace = true
+rt-creators.workspace = true
 rt-dealpolls.workspace = true
 rt-deals.workspace = true
 rt-editormcp.workspace = true

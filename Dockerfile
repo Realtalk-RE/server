@@ -14,6 +14,7 @@ COPY --from=build /src/target/release/server ./
 COPY --from=build /src/target/release/migrate ./
 COPY --from=build /src/target/release/articles-worker ./
 COPY --from=build /src/target/release/article-digest ./
+COPY --from=build /src/target/release/creators-worker ./
 COPY --from=build /src/target/release/listing-photos-backfill ./
 USER nobody
 CMD ["./server"]

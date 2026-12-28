@@ -388,6 +388,17 @@ fn mount_media(groups: &mut RouteGroups, pool: &PgPool) -> anyhow::Result<()> {
         &mut groups.open,
         rt_podcasts::public_routes(Arc::new(rt_podcasts::HttpHandler::new(podcasts))),
     );
+    let creators = rt_creators::CreatorFeed::new(
+        rt_creators::default_creators().context("creator directory")?,
+        Arc::new(rt_creators::PostgresPostStore::new(pool.clone())),
+    );
+    add(
+        &mut groups.open,
+        rt_creators::public_routes(Arc::new(rt_creators::HttpHandler::new(
+            creators,
+            rt_creators::default_concepts().context("book concepts")?,
+        ))),
+    );
     Ok(())
 }
 

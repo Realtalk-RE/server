@@ -97,6 +97,7 @@ Other binaries:
 ```sh
 cargo run -p rt-server --bin articles-worker -- --dry-run
 cargo run -p rt-server --bin article-digest
+cargo run -p rt-server --bin creators-worker -- --dry-run
 cargo run -p rt-server --bin listing-photos-backfill
 cargo run -p rt-market --bin schoolsdata
 ```
@@ -109,7 +110,8 @@ production URL in your shell or `.env` cannot be used by tests.
 ## Mock articles on localhost
 
 `cargo run -p rt-dev -- mock` runs the API on port 8090 with made-up articles
-from `db/mock/articles.sql`. It needs Apple's `container` tool. It starts a
+from `db/mock/articles.sql` and sample creator posts from
+`db/mock/creators.sql`. It needs Apple's `container` tool. It starts a
 disposable PostgreSQL container on `127.0.0.1:55433`, applies every migration,
 loads the articles and starts the server. Stopping it deletes the container.
 
@@ -122,6 +124,49 @@ The port differs from `run` (8080), so both can be up at once. To see the
 articles on the web site, start the hub's `web-mock` preview
 (`.claude/launch.json`) and open http://localhost:5200. Plain `pnpm dev` still
 forwards `/api` to port 8080.
+
+## Creator posts in the feed
+
+`crates/creators` gathers posts from the investors and shows whose approach
+matches David's. `GET /api/v1/feed/creators` returns the newest ones, at most
+four per creator.
+
+`crates/creators/data/creators.json` is the directory. Each creator has a
+`why` and their accounts. Set `broad` when much of what they post is off
+topic. Only posts whose title is about property or saving money are then kept;
+X, Instagram and Bluesky posts always have to be. Leave out anyone whose main
+job is selling a course, a service or an investment. Removing a creator from the
+file hides their posts as soon as the API is deployed.
+
+`screen` in `crates/creators/src/domain/rules.rs` keeps sales out. A post is
+dropped when its title pitches something (a course, a discount, "link in bio",
+easy money, crypto) or it is a paid ad. A good title with a sales blurb under it
+stays, without the blurb.
+
+`GET /api/v1/feed/concepts` returns the book ideas in
+`crates/creators/data/concepts.json`. Write each one in our own words, in at most
+300 characters, and name the book and author. Never paste a passage from the
+book. `link` may only point to a page on our site.
+
+| Platform | `handle` | How posts are read | Needs |
+|---|---|---|---|
+| `youtube` | @name without the @, or the `UC...` channel ID | YouTube Data API | `YOUTUBE_API_KEY` |
+| `podcast` | Apple Podcasts show ID | Apple lookup, then the show's RSS feed | nothing |
+| `blog` | site host | the RSS or Atom URL in `feed`; skipped when empty | nothing |
+| `x` | username | X recent search, up to 100 posts per query | `X_BEARER_TOKEN` |
+| `instagram` | username | Instagram Business Discovery (business and creator accounts only) | `INSTAGRAM_ACCESS_TOKEN`, `INSTAGRAM_BUSINESS_ID` |
+| `bluesky` | handle | public Bluesky API | nothing |
+| `tiktok`, `threads`, `facebook`, `linkedin`, `reddit` | username | not read; kept as a record | |
+
+The last group has no reader here: those platforms do not offer a general,
+self-serve way for a business to republish other people's posts, and this
+server does not scrape.
+
+`creators-worker` does the gathering (see `RAILWAY.md`). It stores a short
+excerpt, a picture link and a link to the original, never the full post. Each
+run replaces an account's posts with what the platform returns now, so a post
+its author deletes goes away on the next run. Posts are kept for 30 days, or 7
+on X. An account that fails keeps its earlier posts.
 
 ## Article voice
 

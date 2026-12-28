@@ -65,6 +65,7 @@ rt-squad = { path = "crates/squad" }
 rt-landlord = { path = "crates/landlord" }
 rt-live = { path = "crates/live" }
 rt-podcasts = { path = "crates/podcasts" }
+rt-creators = { path = "crates/creators" }
 
 [profile.release]
 lto = "thin"

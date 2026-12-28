@@ -55,6 +55,7 @@ fn start(workspace: &Path, podcast_key: &BTreeMap<String, String>) -> anyhow::Re
         &["run", "-p", "rt-migrate", "--", "up"],
     ))?;
     run_sql("/realtalk/db/mock/articles.sql")?;
+    run_sql("/realtalk/db/mock/creators.sql")?;
     let mut server = isolated_cargo(workspace, &["run", "-p", "rt-server"]);
     server.envs(podcast_key);
     serve(server)

@@ -50,7 +50,7 @@ ALTER ROLE realtalk_app PASSWORD '...';
 ```
 
 Build `DATABASE_URL` and `MIGRATION_DATABASE_URL` from those two passwords
-and Railway's Postgres host — see section 9
+and Railway's Postgres host — see section 10
 for what each role is allowed to do.
 Repeat this step whenever you provision a new environment (staging,
 production); it is not part of the versioned migration history, so `migrate`
@@ -212,7 +212,35 @@ New articles land as `published` and show in `GET /api/v1/articles` right
 away. Editors (`ARTICLE_EDITOR_EMAILS`) can unpublish or reject a story on
 the web app's `/review` page.
 
-## 8. Rolling back
+## 8. The creators-worker service (cron)
+
+An optional Railway service that fills `GET /api/v1/feed/creators` from the
+accounts in `crates/creators/data/creators.json`. Until it has run, the
+endpoint returns an empty list and the feed shows no creator cards.
+
+- **Build command:** none
+- **Start command:** `./creators-worker`
+- **Restart policy:** Never
+- **Schedule:** every 3 hours is enough. X bills for posts read, so a shorter
+  interval costs more.
+- **Variables** (service-scoped):
+  - `DATABASE_URL`, `DB_EXPECTED_ROLE`: the same as the articles worker
+  - `YOUTUBE_API_KEY`: the key the api service uses. A run costs two quota units
+    per channel.
+  - `X_BEARER_TOKEN`: the token the articles worker uses
+  - `INSTAGRAM_ACCESS_TOKEN`, `INSTAGRAM_BUSINESS_ID`: a long-lived Meta token
+    with Business Discovery access (`instagram_basic`,
+    `instagram_manage_insights`, `pages_read_engagement`), and the ID of
+    RealTalk's own Instagram business account
+
+Podcasts, blogs and Bluesky need no key. A platform whose variables are missing
+is skipped with a warning. The run fails only when no account could be read.
+
+Run `cargo run -p rt-server --bin creators-worker -- --dry-run` to print what
+would be saved without touching a database. It still calls each platform it has
+a key for.
+
+## 9. Rolling back
 
 A bad deploy of the api service is a normal Railway rollback — redeploy the
 previous build. A bad migration is not: per `AGENTS.md`,
@@ -224,7 +252,7 @@ development only; in an emergency, write and test the compensating forward
 migration against the disposable test database (`cargo run -p rt-dev -- test`),
 then ship it through the migrate service like any other change.
 
-## 9. Database roles
+## 10. Database roles
 
 - The app role (`DB_EXPECTED_ROLE`, `realtalk_app` by default) is the API
   runtime role. It cannot create schemas or tables, own objects, change RLS,
@@ -245,14 +273,14 @@ applying it, since `GRANT ... TO` and `CREATE POLICY ... TO` can't bind a
 role name as a query parameter. Renaming the roles later is one environment
 variable, not a grep across every migration file.
 
-## 10. Settings
+## 11. Settings
 
 - `DATABASE_URL`: runtime connection URL for the app role
 - `MIGRATION_DATABASE_URL`: migration URL for the migrator role
 - `DB_EXPECTED_ROLE`: the app role name, e.g. `realtalk_app`. The running
   server refuses to start unless `current_user` matches this. Migrations
   also read it, substituting it into every `GRANT`/`CREATE POLICY ... TO`
-  statement — see section 9.
+  statement — see section 10.
 - `DB_EXPECTED_MIGRATOR_ROLE`: the migrator role name, e.g.
   `realtalk_migrator`. `migrate` refuses to run unless connected as this
   role, and substitutes it the same way `DB_EXPECTED_ROLE` is substituted.
@@ -302,7 +330,7 @@ variable, not a grep across every migration file.
   `api.realtalkrealestate.com` has no DNS record, so links built from
   `BASE_URL` don't load.
 
-## 11. Editor MCP
+## 12. Editor MCP
 
 `/mcp` is a Model Context Protocol server (streamable HTTP, stateless) that
 lets an editor's Claude read and edit articles: list, get, update, change
