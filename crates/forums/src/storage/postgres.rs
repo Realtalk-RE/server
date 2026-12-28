@@ -26,7 +26,8 @@ macro_rules! post_columns {
 	       (SELECT count(*) FROM app.posts c WHERE c.parent_id = p.id),
 	       rp.total, COALESCE(rp.mine, false),
 	       (SELECT count(*) FROM app.shares s WHERE s.post_id = p.id),
-	       (SELECT count(*) FROM app.post_views v WHERE v.post_id = p.id)
+	       (SELECT count(*) FROM app.post_views v WHERE v.post_id = p.id),
+	       EXISTS (SELECT 1 FROM app.follows f WHERE f.follower_id = $1::uuid AND f.followee_id = p.author_id)
 	FROM app.posts p
 	JOIN app.profiles pr ON pr.id = p.author_id
 	CROSS JOIN LATERAL (
@@ -530,6 +531,34 @@ impl PostgresForumStore {
         Ok(state)
     }
 
+    async fn read_notifications(
+        &self,
+        actor: Uuid,
+        limit: i64,
+    ) -> Result<Vec<Notification>, sqlx::Error> {
+        let mut tx = self.user_tx(actor).await?;
+        let notifications = sqlx::query(
+            "SELECT p.id, pr.handle, pr.avatar_url, p.body, p.created_at,
+			        COALESCE(p.created_at <= (SELECT n.read_at FROM app.notification_reads n WHERE n.account_id = $1), false)
+			 FROM app.follows f
+			 JOIN app.posts p ON p.author_id = f.followee_id AND p.created_at >= f.created_at
+			 JOIN app.profiles pr ON pr.id = p.author_id
+			 WHERE f.follower_id = $1
+			   AND p.parent_id IS NULL AND p.article_id IS NULL AND p.episode_id IS NULL
+			 ORDER BY p.created_at DESC, p.id DESC
+			 LIMIT $2",
+        )
+        .bind(actor)
+        .bind(limit)
+        .fetch_all(&mut *tx)
+        .await?
+        .iter()
+        .map(scan_notification)
+        .collect::<Result<Vec<_>, _>>()?;
+        tx.commit().await?;
+        Ok(notifications)
+    }
+
     async fn record_view(
         &self,
         viewer: Option<Uuid>,
@@ -673,6 +702,17 @@ fn scan_member(row: &PgRow) -> Result<Member, sqlx::Error> {
     })
 }
 
+fn scan_notification(row: &PgRow) -> Result<Notification, sqlx::Error> {
+    Ok(Notification {
+        post_id: row.try_get(0)?,
+        actor_handle: row.try_get(1)?,
+        actor_avatar_url: row.try_get(2)?,
+        body: row.try_get(3)?,
+        created_at: row.try_get(4)?,
+        read: row.try_get(5)?,
+    })
+}
+
 fn scan_post(row: &PgRow) -> Result<Post, sqlx::Error> {
     let episode_id: Option<String> = row.try_get(4)?;
     let embed: Option<Json<Embed>> = row.try_get(11)?;
@@ -702,6 +742,7 @@ fn scan_post(row: &PgRow) -> Result<Post, sqlx::Error> {
         reposted: row.try_get(20)?,
         shares: row.try_get(21)?,
         views: row.try_get(22)?,
+        following: row.try_get(23)?,
         poll: None,
     })
 }
@@ -872,6 +913,7 @@ impl ForumStore for PostgresForumStore {
 			        END)
 			   AND ($2 = '' OR p.category = $2)
 			   AND ($4 = '' OR pr.handle = $4)
+			   AND (NOT $6 OR p.author_id IN (SELECT f.followee_id FROM app.follows f WHERE f.follower_id = $1::uuid))
 			 ORDER BY p.created_at DESC, p.id DESC
 			 LIMIT $3"
         ))
@@ -879,7 +921,8 @@ impl ForumStore for PostgresForumStore {
         .bind(query.category)
         .bind(query.limit)
         .bind(query.author)
-        .bind(query.tab.as_str());
+        .bind(query.tab.as_str())
+        .bind(query.followed_only);
         self.list("list feed", viewer, statement).await
     }
 
@@ -1098,6 +1141,32 @@ impl ForumStore for PostgresForumStore {
             "list people",
             self.read_members(viewer, None, statement).await,
         )
+    }
+
+    async fn list_notifications(
+        &self,
+        actor: Uuid,
+        limit: i64,
+    ) -> Result<Vec<Notification>, ForumError> {
+        self.read_notifications(actor, limit)
+            .await
+            .map_err(|error| TxError::Sql(error).wrap("list notifications"))
+    }
+
+    async fn mark_notifications_read(
+        &self,
+        actor: Uuid,
+        at: DateTime<Utc>,
+    ) -> Result<(), ForumError> {
+        let query = sqlx::query(
+            "INSERT INTO app.notification_reads (account_id, read_at) VALUES ($1, $2)
+			 ON CONFLICT (account_id) DO UPDATE SET read_at = EXCLUDED.read_at",
+        )
+        .bind(actor)
+        .bind(at);
+        self.write(actor, query)
+            .await
+            .map_err(|error| error.wrap("mark notifications read"))
     }
 
     async fn add_follow(

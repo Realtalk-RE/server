@@ -249,6 +249,7 @@ pub struct Post {
     pub views: i64,
     pub my_reaction: ReactionKind,
     pub reposted: bool,
+    pub following: bool,
     pub poll: Option<Poll>,
 }
 
@@ -257,7 +258,18 @@ pub struct FeedQuery {
     pub category: Category,
     pub author: String,
     pub tab: ProfileTab,
+    pub followed_only: bool,
     pub limit: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notification {
+    pub post_id: Uuid,
+    pub actor_handle: String,
+    pub actor_avatar_url: String,
+    pub body: String,
+    pub created_at: DateTime<Utc>,
+    pub read: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

@@ -4,8 +4,8 @@ use uuid::Uuid;
 
 use crate::domain::{
     ArticlePostsQuery, Banner, EpisodePostsQuery, FeedQuery, FollowListQuery, FollowState,
-    ForumError, Member, NewPost, PeopleQuery, PollRecord, Post, PostEdit, PostRecord, Profile,
-    ProfileInput, PublicProfile,
+    ForumError, Member, NewPost, Notification, PeopleQuery, PollRecord, Post, PostEdit, PostRecord,
+    Profile, ProfileInput, PublicProfile,
 };
 
 type Outcome<T> = Result<T, ForumError>;
@@ -77,6 +77,8 @@ pub trait ForumStore: Send + Sync {
     ) -> Outcome<()>;
     async fn delete_vote(&self, actor: Uuid, poll_id: Uuid, at: DateTime<Utc>) -> Outcome<()>;
     async fn list_people(&self, viewer: Option<Uuid>, query: PeopleQuery) -> Outcome<Vec<Member>>;
+    async fn list_notifications(&self, actor: Uuid, limit: i64) -> Outcome<Vec<Notification>>;
+    async fn mark_notifications_read(&self, actor: Uuid, at: DateTime<Utc>) -> Outcome<()>;
     async fn add_follow(&self, actor: Uuid, follow_id: Uuid, handle: &str) -> Outcome<FollowState>;
     async fn delete_follow(&self, actor: Uuid, handle: &str) -> Outcome<FollowState>;
     async fn list_followers(
@@ -106,6 +108,9 @@ pub trait ForumUseCases: Send + Sync {
     async fn remove_banner(&self, actor: Uuid) -> Outcome<()>;
     async fn banner(&self, handle: &str) -> Outcome<Banner>;
     async fn feed(&self, viewer: Option<Uuid>, category: &str, limit: i64) -> Outcome<Vec<Post>>;
+    async fn followed_feed(&self, actor: Uuid, category: &str, limit: i64) -> Outcome<Vec<Post>>;
+    async fn notifications(&self, actor: Uuid, limit: i64) -> Outcome<Vec<Notification>>;
+    async fn mark_notifications_read(&self, actor: Uuid) -> Outcome<()>;
     async fn post(&self, viewer: Option<Uuid>, post_id: Uuid) -> Outcome<Post>;
     async fn replies(
         &self,

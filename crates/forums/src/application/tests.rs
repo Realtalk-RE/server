@@ -220,6 +220,13 @@ impl ForumStore for StoreStub {
             followers: 1,
         })
     }
+    async fn list_notifications(&self, _: Uuid, limit: i64) -> Outcome<Vec<Notification>> {
+        self.state().reply_limit = limit;
+        Ok(Vec::new())
+    }
+    async fn mark_notifications_read(&self, _: Uuid, _: DateTime<Utc>) -> Outcome<()> {
+        Ok(())
+    }
     async fn delete_follow(&self, _: Uuid, handle: &str) -> Outcome<FollowState> {
         self.state().follow_handle = handle.into();
         Ok(FollowState::default())
@@ -596,6 +603,15 @@ async fn feed_query_and_limits() {
     forum.feed(None, "land", 5000).await.unwrap();
     assert_eq!(store.state().feed_query.category, CATEGORY_LAND);
     assert_eq!(store.state().feed_query.limit, MAX_LIST_LIMIT);
+    assert!(!store.state().feed_query.followed_only);
+    forum
+        .followed_feed(Uuid::new_v4(), "land", 5000)
+        .await
+        .unwrap();
+    assert!(store.state().feed_query.followed_only);
+    assert_eq!(store.state().feed_query.limit, MAX_LIST_LIMIT);
+    forum.notifications(Uuid::new_v4(), 5000).await.unwrap();
+    assert_eq!(store.state().reply_limit, MAX_LIST_LIMIT);
     let unknown = forum.feed(None, "castles", 10).await;
     assert!(matches!(unknown, Err(ForumError::InvalidQuery(_))));
     forum.replies(None, Uuid::new_v4(), -1).await.unwrap();
