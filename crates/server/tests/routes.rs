@@ -43,6 +43,8 @@ const REQUIRED: &[(&str, &str)] = &[
     ("GET", "/api/v1/me/billing"),
     ("GET", "/api/v1/me/notification-preferences"),
     ("PUT", "/api/v1/me/notification-preferences"),
+    ("GET", "/api/v1/me/notifications"),
+    ("POST", "/api/v1/me/notifications/read"),
     ("GET", "/api/v1/me/profile"),
     ("PUT", "/api/v1/me/profile"),
     ("DELETE", "/api/v1/me/profile/banner"),

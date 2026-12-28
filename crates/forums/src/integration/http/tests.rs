@@ -142,6 +142,31 @@ impl ForumUseCases for Stub {
         let posts = vec![self.state().post.clone()];
         self.outcome(posts)
     }
+    async fn followed_feed(&self, actor: Uuid, _: &str, limit: i64) -> Outcome<Vec<Post>> {
+        self.state().viewer = Some(actor);
+        self.state().limit = limit;
+        let posts = vec![Post {
+            following: true,
+            ..self.state().post.clone()
+        }];
+        self.outcome(posts)
+    }
+    async fn notifications(&self, actor: Uuid, limit: i64) -> Outcome<Vec<Notification>> {
+        self.state().viewer = Some(actor);
+        self.state().limit = limit;
+        self.outcome(vec![Notification {
+            post_id: Uuid::nil(),
+            actor_handle: "ben".into(),
+            actor_avatar_url: String::new(),
+            body: format!("Closed\n\ntoday {}", "x".repeat(200)),
+            created_at: DateTime::UNIX_EPOCH,
+            read: false,
+        }])
+    }
+    async fn mark_notifications_read(&self, actor: Uuid) -> Outcome<()> {
+        self.state().viewer = Some(actor);
+        self.outcome(())
+    }
     async fn post(&self, _: Option<Uuid>, _: Uuid) -> Outcome<Post> {
         self.post_outcome()
     }
@@ -998,4 +1023,41 @@ async fn put_banner_returns_the_versioned_url_and_bounds_the_body() {
         body_json(response).await,
         json!({ "error": "banner must be a JPG, PNG or WebP image under 1 MB" })
     );
+}
+
+#[tokio::test]
+async fn the_followed_feed_needs_an_account_and_marks_its_posts() {
+    let actor = Uuid::new_v4();
+    let stub = Stub::with(Recorded {
+        post: visible_post(),
+        ..Recorded::default()
+    });
+    let target = "/api/v1/posts?following=true";
+    let response = send(&stub, None, Method::GET, target, Body::empty()).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let response = send(&stub, Some(actor), Method::GET, target, Body::empty()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_json(response).await["posts"][0]["following"], true);
+    assert_eq!(stub.state().viewer, Some(actor));
+}
+
+#[tokio::test]
+async fn notifications_preview_the_post_and_can_be_marked_read() {
+    let actor = Uuid::new_v4();
+    let stub = Stub::with(Recorded::default());
+    let target = "/api/v1/me/notifications";
+    let response = send(&stub, Some(actor), Method::GET, target, Body::empty()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_json(response).await;
+    let notification = &body["notifications"][0];
+    assert_eq!(notification["actor_handle"], "ben");
+    assert_eq!(notification["read"], false);
+    assert_eq!(notification["href"], format!("/forums/{}", Uuid::nil()));
+    let text = notification["text"].as_str().unwrap();
+    assert!(text.starts_with("posted: Closed today x"), "{text}");
+    assert!(text.chars().count() < 140, "{text}");
+    let target = "/api/v1/me/notifications/read";
+    let response = send(&stub, Some(actor), Method::POST, target, Body::empty()).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(stub.state().viewer, Some(actor));
 }

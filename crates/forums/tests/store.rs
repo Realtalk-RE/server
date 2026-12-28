@@ -721,6 +721,36 @@ async fn follows_end_to_end() {
     assert!(to_self.is_err());
     drop(tx);
 
+    let from_ben = NewPost {
+        category: CATEGORY_LAND.into(),
+        body: "Closed on five acres.".into(),
+        thread: vec!["Utilities are at the road.".into()],
+        ..NewPost::default()
+    };
+    let posted = service.create_post(ben, from_ben).await.unwrap();
+    let from_cam = NewPost {
+        category: CATEGORY_LAND.into(),
+        body: "Nobody follows me.".into(),
+        ..NewPost::default()
+    };
+    service.create_post(cam, from_cam).await.unwrap();
+    let followed_feed = service.followed_feed(ann, "all", 10).await.unwrap();
+    assert_eq!(
+        followed_feed.iter().map(|post| post.id).collect::<Vec<_>>(),
+        [posted.id]
+    );
+    assert!(followed_feed[0].following);
+    assert!(!service.post(Some(ben), posted.id).await.unwrap().following);
+    let alerts = service.notifications(ann, 10).await.unwrap();
+    assert_eq!(alerts.len(), 1);
+    assert_eq!(alerts[0].post_id, posted.id);
+    assert_eq!(alerts[0].actor_handle, ben_handle);
+    assert!(!alerts[0].read);
+    service.mark_notifications_read(ann).await.unwrap();
+    service.mark_notifications_read(ann).await.unwrap();
+    assert!(service.notifications(ann, 10).await.unwrap()[0].read);
+    assert!(!service.notifications(cam, 10).await.unwrap()[0].read);
+
     let unfollowed = service.unfollow(ann, &ben_handle).await.unwrap();
     assert_eq!(
         unfollowed,
@@ -733,6 +763,7 @@ async fn follows_end_to_end() {
         service.unfollow(ann, &ben_handle).await.unwrap(),
         unfollowed
     );
+    assert!(service.notifications(ann, 10).await.unwrap().is_empty());
     assert!(matches!(
         service.unfollow(ann, "nobody_by_this_name").await,
         Err(ForumError::NotFound)

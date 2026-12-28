@@ -404,6 +404,26 @@ impl ForumUseCases for ForumService {
         Ok(page_of(members, limit))
     }
 
+    async fn followed_feed(&self, actor: Uuid, category: &str, limit: i64) -> Outcome<Vec<Post>> {
+        let query = FeedQuery {
+            followed_only: true,
+            ..validate_feed_query(category, limit)?
+        };
+        self.store.list_feed(Some(actor), query).await
+    }
+
+    async fn notifications(&self, actor: Uuid, limit: i64) -> Outcome<Vec<Notification>> {
+        self.store
+            .list_notifications(actor, clamp_limit(limit))
+            .await
+    }
+
+    async fn mark_notifications_read(&self, actor: Uuid) -> Outcome<()> {
+        self.store
+            .mark_notifications_read(actor, (self.now)())
+            .await
+    }
+
     async fn follow(&self, actor: Uuid, handle: &str) -> Outcome<FollowState> {
         let handle = valid_follow_handle(handle)?;
         self.store.add_follow(actor, (self.new_id)(), &handle).await

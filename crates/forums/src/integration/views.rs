@@ -3,7 +3,7 @@ use rt_core::web::serialize_time;
 use serde::{Serialize, Serializer};
 use uuid::Uuid;
 
-use crate::domain::{Embed, FollowState, Member, Poll, Post, Profile, PublicProfile};
+use crate::domain::{Embed, FollowState, Member, Notification, Poll, Post, Profile, PublicProfile};
 
 #[derive(Serialize)]
 pub(crate) struct ProfileView {
@@ -215,6 +215,7 @@ pub(crate) struct PostView {
     views: i64,
     my_reaction: String,
     reposted: bool,
+    following: bool,
     mine: bool,
     poll: Option<PollView>,
 }
@@ -251,6 +252,7 @@ pub(crate) fn post_view(post: Post, viewer: Option<Uuid>, now: DateTime<Utc>) ->
         views: post.views,
         my_reaction: post.my_reaction,
         reposted: post.reposted,
+        following: post.following,
         mine: viewer == Some(post.author_id),
         poll: post.poll.map(|poll| poll_view(poll, now)),
     }
@@ -272,6 +274,49 @@ pub(crate) fn poll_view(poll: Poll, now: DateTime<Utc>) -> PollView {
             .collect(),
         my_vote: id_text(poll.my_vote),
     }
+}
+
+const NOTIFICATION_PREVIEW_CHARS: usize = 120;
+const FOLLOWED_POST: &str = "followed_post";
+
+#[derive(Serialize)]
+pub(crate) struct NotificationView {
+    id: String,
+    kind: &'static str,
+    actor_handle: String,
+    actor_avatar_url: String,
+    text: String,
+    href: String,
+    read: bool,
+    #[serde(serialize_with = "serialize_time")]
+    created_at: DateTime<Utc>,
+}
+
+fn preview(body: &str) -> String {
+    let line = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= NOTIFICATION_PREVIEW_CHARS {
+        return line;
+    }
+    let cut: String = line.chars().take(NOTIFICATION_PREVIEW_CHARS).collect();
+    format!("{}…", cut.trim_end())
+}
+
+pub(crate) fn notification_view(notification: Notification) -> NotificationView {
+    NotificationView {
+        id: notification.post_id.to_string(),
+        kind: FOLLOWED_POST,
+        actor_handle: notification.actor_handle,
+        actor_avatar_url: notification.actor_avatar_url,
+        text: format!("posted: {}", preview(&notification.body)),
+        href: format!("/forums/{}", notification.post_id),
+        read: notification.read,
+        created_at: notification.created_at,
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct NotificationsBody {
+    pub(crate) notifications: Vec<NotificationView>,
 }
 
 #[derive(Serialize)]

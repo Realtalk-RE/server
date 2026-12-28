@@ -18,8 +18,8 @@ use super::request::{
     VoteRequest, decode,
 };
 use super::views::{
-    FollowBody, PagedRepliesBody, PeopleBody, PostBody, PostView, PostsBody, ProfileBody,
-    PublicProfileBody, RepliesBody, post_view,
+    FollowBody, NotificationsBody, PagedRepliesBody, PeopleBody, PostBody, PostView, PostsBody,
+    ProfileBody, PublicProfileBody, RepliesBody, notification_view, post_view,
 };
 use crate::application::ForumUseCases;
 use crate::domain::{ForumError, MAX_BANNER_BYTES, Post};
@@ -114,6 +114,11 @@ pub fn routes(handler: Arc<HttpHandler>) -> Router {
         .route(
             "/api/v1/profiles/{handle}/follow",
             put(follow).delete(unfollow),
+        )
+        .route("/api/v1/me/notifications", get(notifications))
+        .route(
+            "/api/v1/me/notifications/read",
+            post(mark_notifications_read),
         )
         .route("/api/v1/posts", post(create_post))
         .route("/api/v1/posts/{id}", patch(edit_post).delete(delete_post))
@@ -241,13 +246,46 @@ fn atoi(raw: &str) -> Result<i64, i64> {
 async fn feed(State(handler): Handler, viewer: Viewer, query: RawQuery) -> Reply {
     let viewer = viewer.user_id();
     let query = Query::new(query);
-    let posts = handler
-        .forum
-        .feed(viewer, &query.get("category"), query.limit())
-        .await
-        .map_err(failed("list feed"))?;
+    let category = query.get("category");
+    let posts = if query.get("following") == "true" {
+        let actor = viewer
+            .ok_or_else(|| web::error(StatusCode::UNAUTHORIZED, "authentication required"))?;
+        handler
+            .forum
+            .followed_feed(actor, &category, query.limit())
+            .await
+    } else {
+        handler.forum.feed(viewer, &category, query.limit()).await
+    }
+    .map_err(failed("list feed"))?;
     let posts = handler.views(posts, viewer);
     Ok(web::json(StatusCode::OK, &PostsBody { posts }))
+}
+
+async fn notifications(State(handler): Handler, viewer: Viewer, query: RawQuery) -> Reply {
+    let actor = require_actor(&viewer)?;
+    let notifications = handler
+        .forum
+        .notifications(actor, Query::new(query).limit())
+        .await
+        .map_err(failed("list notifications"))?
+        .into_iter()
+        .map(notification_view)
+        .collect();
+    Ok(web::json(
+        StatusCode::OK,
+        &NotificationsBody { notifications },
+    ))
+}
+
+async fn mark_notifications_read(State(handler): Handler, viewer: Viewer) -> Reply {
+    let actor = require_actor(&viewer)?;
+    handler
+        .forum
+        .mark_notifications_read(actor)
+        .await
+        .map_err(failed("mark notifications read"))?;
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 async fn get_post(State(handler): Handler, viewer: Viewer, path: PathValue) -> Reply {
