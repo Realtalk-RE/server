@@ -1,3 +1,5 @@
+pub(crate) mod reminders;
+
 use chrono::TimeDelta;
 use uuid::Uuid;
 
@@ -10,6 +12,27 @@ pub struct DigestArticle {
     pub headline: String,
     pub dek: String,
     pub path: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Preferences {
+    pub article_emails: bool,
+    pub reminder_emails: bool,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            article_emails: false,
+            reminder_emails: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PreferenceChange {
+    pub article_emails: Option<bool>,
+    pub reminder_emails: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

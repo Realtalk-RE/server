@@ -50,7 +50,23 @@ pub fn build(pool: PgPool, auth: Arc<AuthService>, clerk: &ClerkConfig) -> anyho
     };
     let mut background: Vec<BackgroundTask> = Vec::new();
 
-    mount_payments(&mut groups, &pool, &articles.editors, &origins)?;
+    let email = Arc::new(rt_notifications::ResendEmailSender::new(
+        rt_notifications::Config::from_env().context("resend configuration")?,
+    )?);
+    mount_payments(
+        &mut groups,
+        &pool,
+        &articles.editors,
+        &origins,
+        email.clone(),
+    )?;
+    mount_reminders(
+        &mut groups,
+        &mut background,
+        &pool,
+        directory.clone(),
+        email,
+    );
     mount_articles(&mut groups, &articles);
     mount_community(&mut groups, &pool, directory);
     mount_traffic(&mut groups, &pool, &articles.editors);
@@ -96,11 +112,9 @@ fn mount_payments(
     pool: &PgPool,
     editors: &Arc<rt_articles::Editors>,
     origins: &[String],
+    email: Arc<rt_notifications::ResendEmailSender>,
 ) -> anyhow::Result<()> {
     let config = rt_payments::Config::from_env().context("stripe configuration")?;
-    let email = Arc::new(rt_notifications::ResendEmailSender::new(
-        rt_notifications::Config::from_env().context("resend configuration")?,
-    )?);
     let stripe = Arc::new(rt_payments::StripeCheckoutSessionCreator::new(&config)?);
     let subscriptions = Arc::new(rt_payments::PostgresSubscriptionStore::new(pool.clone()));
     let ad_service = Arc::new(rt_ads::AdService::new(
@@ -166,6 +180,29 @@ fn mount_payments(
     );
     add(&mut groups.required_auth, rt_metering::routes(meter));
     Ok(())
+}
+
+fn mount_reminders(
+    groups: &mut RouteGroups,
+    background: &mut Vec<BackgroundTask>,
+    pool: &PgPool,
+    directory: Arc<rt_auth::ClerkEmailDirectory>,
+    email: Arc<rt_notifications::ResendEmailSender>,
+) {
+    let store = Arc::new(rt_notifications::PostgresReminderStore::new(pool.clone()));
+    add(
+        &mut groups.required_auth,
+        rt_notifications::reminder_routes(Arc::new(rt_notifications::Reminders::new(
+            store.clone(),
+        ))),
+    );
+    let site_url = std::env::var("SITE_URL").unwrap_or_default();
+    if site_url.trim().is_empty() {
+        tracing::warn!("Reminder emails need SITE_URL, which is not set");
+        return;
+    }
+    let mailer = rt_notifications::ReminderMailer::new(store, directory, email, site_url.trim());
+    background.push(Box::pin(mailer.run()));
 }
 
 fn mount_articles(groups: &mut RouteGroups, articles: &Articles) {

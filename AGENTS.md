@@ -168,6 +168,20 @@ run replaces an account's posts with what the platform returns now, so a post
 its author deletes goes away on the next run. Posts are kept for 30 days, or 7
 on X. An account that fails keeps its earlier posts.
 
+## Reminder emails
+
+Members set reminders on their Watchlist. `crates/notifications` keeps them in
+`app.reminders` and serves `GET /api/v1/reminders` and
+`PUT`/`DELETE /api/v1/reminders/{id}`, up to 200 a member. Finishing a reminder
+deletes it. Moving one to a new time clears its email state, so it can email
+again.
+
+The API process looks for due reminders once a minute. It claims each one with
+a single `UPDATE` before sending, so two API replicas never send the same one.
+A failed send is tried again after 10 minutes, up to five times, and a reminder
+more than 24 hours late is never emailed. Members turn the emails off with
+`reminder_emails` in `/api/v1/me/notification-preferences`; it starts on.
+
 ## Article voice
 
 The articles worker rewrites each feed item with Claude (the Anthropic API,
