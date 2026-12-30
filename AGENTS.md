@@ -199,6 +199,10 @@ on a literal role name in a migration and on `SELECT *` outside tests.
 
 The hub `AGENTS.md` (`../../AGENTS.md` from this repo root, or https://github.com/Realtalk-RE/realtalk) is the master copy of the shared engineering rules and production warnings.
 
+## Branch rule
+
+`jason/edits` is the owner's playground, and work from every cloud session goes there. Start from the latest `origin/jason/edits`, not `main`. If a session has to use its own `claude/*` branch, open its pull request into `jason/edits`. Never push, merge or open a pull request into `main` unless the owner asks for it in that session, because `main` deploys to production.
+
 ## Production warnings
 
 Pushing main in apps/web or apps/server deploys to production. Railway builds and ships every push to main automatically, and nothing stages it first. Check lint, tests and git status, commit only the files for the task, and get the owner's yes before pushing.
