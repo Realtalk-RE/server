@@ -29,6 +29,18 @@ pub fn check_listing_url(raw: &str) -> Result<(), ListingError> {
     Ok(())
 }
 
+pub fn check_zillow_url(raw: &str) -> Result<(), ListingError> {
+    if raw.is_empty() {
+        return Err(invalid("add the link to the home's Zillow listing"));
+    }
+    check_listing_url(raw)?;
+    let names_a_page = go_url::parse(raw).is_some_and(|parsed| parsed.path.len() > 1);
+    if site_name(raw) != "Zillow" || !names_a_page {
+        return Err(invalid("listing link must be the home's page on Zillow"));
+    }
+    Ok(())
+}
+
 pub fn site_name(raw_url: &str) -> String {
     let Some(parsed) = go_url::parse(raw_url) else {
         return String::new();
@@ -121,6 +133,30 @@ mod tests {
             ("", ""),
         ] {
             assert_eq!(site_name(raw), want, "{raw}");
+        }
+    }
+
+    #[test]
+    fn only_a_zillow_page_can_be_posted() {
+        for link in [
+            "https://www.zillow.com/homedetails/12-Main-St-Mesa-AZ-85201/12345_zpid/",
+            "https://zillow.com/homes/12-Main-St,-Mesa,-AZ-85201_rb/",
+        ] {
+            assert!(check_zillow_url(link).is_ok(), "{link}");
+        }
+        for link in [
+            "",
+            "https://www.zillow.com",
+            "https://www.zillow.com/",
+            "http://www.zillow.com/homedetails/1",
+            "https://www.redfin.com/AZ/Mesa/12-Main-St-85201/home/1",
+            "https://zillow.com.evil.example.com/homedetails/1",
+            "https://evilzillow.com/homedetails/1",
+        ] {
+            assert!(
+                matches!(check_zillow_url(link), Err(ListingError::Invalid(_))),
+                "{link}"
+            );
         }
     }
 

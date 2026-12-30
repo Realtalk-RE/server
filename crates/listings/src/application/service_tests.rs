@@ -174,13 +174,17 @@ type Mutation = fn(&mut NewListing);
 
 #[tokio::test]
 async fn create_rejects_bad_input() {
-    let cases: [(&str, Mutation); 15] = [
+    let cases: [(&str, Mutation); 17] = [
         ("unknown market", |l| l.market = "NYC".into()),
         ("empty title", |l| l.title = " ".into()),
         ("no price", |l| l.price = 0),
         ("cut not higher", |l| l.original_price = l.price),
         ("null island", |l| (l.latitude, l.longitude) = (0.0, 0.0)),
         ("bad type", |l| l.property_type = "Castle".into()),
+        ("no link", |l| l.listing_url = " ".into()),
+        ("not a Zillow link", |l| {
+            l.listing_url = "https://www.redfin.com/AZ/Mesa/12-Main-St-85201/home/1".into()
+        }),
         ("http link", |l| {
             l.listing_url = "http://zillow.com/x".into()
         }),
@@ -214,18 +218,17 @@ async fn create_rejects_bad_input() {
 }
 
 #[tokio::test]
-async fn create_keeps_a_listing_site_photo_and_allows_no_link() {
+async fn create_keeps_the_zillow_link_and_photo() {
     let store = FakeStore::with(Vec::new());
     let mut input = valid_listing();
     input.image_url = "https://photos.zillowstatic.com/fp/abc-p_e.jpg".into();
-    input.listing_url = String::new();
     Service::new(None, store.clone())
         .create(Uuid::new_v4(), input.clone())
         .await
         .unwrap();
     let state = store.0.lock().unwrap();
     assert_eq!(state.created[0].listing.image_url, input.image_url);
-    assert_eq!(state.created[0].listing.listing_url, "");
+    assert_eq!(state.created[0].listing.listing_url, input.listing_url);
 }
 
 #[tokio::test]

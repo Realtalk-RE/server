@@ -1,5 +1,5 @@
 use super::images::check_image_url;
-use super::links::check_listing_url;
+use super::links::check_zillow_url;
 use super::{ListingError, MAX_PHOTOS, NewListing, PROPERTY_TYPES, invalid, parse_code, upper};
 
 const MAX_PRICE: i64 = 100_000_000;
@@ -71,9 +71,7 @@ pub fn validate(mut input: NewListing) -> Result<NewListing, ListingError> {
     if !problem.is_empty() {
         return Err(invalid(problem));
     }
-    if !input.listing_url.is_empty() {
-        check_listing_url(&input.listing_url)?;
-    }
+    check_zillow_url(&input.listing_url)?;
     if input.photo_urls.len() > MAX_PHOTOS {
         return Err(invalid(format!("add at most {MAX_PHOTOS} photos")));
     }
