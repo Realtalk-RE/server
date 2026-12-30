@@ -12,9 +12,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::application::PreferenceStore;
+use crate::domain::{PreferenceChange, Preferences};
 
 const MAX_PREFERENCES_BODY: usize = 1 << 10;
-const INVALID_UPDATE: &str = "article_emails must be true or false";
+const INVALID_UPDATE: &str = "article_emails or reminder_emails must be true or false";
 
 pub struct PreferencesHandler {
     store: Arc<dyn PreferenceStore>,
@@ -35,20 +36,28 @@ pub fn routes(handler: Arc<PreferencesHandler>) -> Router {
 #[derive(Serialize)]
 struct PreferencesView {
     article_emails: bool,
+    reminder_emails: bool,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct PreferencesUpdate {
     article_emails: Option<bool>,
+    reminder_emails: Option<bool>,
 }
 
 fn unauthenticated() -> Response {
     web::error(StatusCode::UNAUTHORIZED, "authentication required")
 }
 
-fn preferences(on: bool) -> Response {
-    let mut response = web::json(StatusCode::OK, &PreferencesView { article_emails: on });
+fn preferences(saved: Preferences) -> Response {
+    let mut response = web::json(
+        StatusCode::OK,
+        &PreferencesView {
+            article_emails: saved.article_emails,
+            reminder_emails: saved.reminder_emails,
+        },
+    );
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -59,8 +68,8 @@ async fn read(State(handler): State<Arc<PreferencesHandler>>, viewer: Viewer) ->
     let Some(account_id) = viewer.user_id() else {
         return unauthenticated();
     };
-    match handler.store.article_emails(account_id).await {
-        Ok(on) => preferences(on),
+    match handler.store.preferences(account_id).await {
+        Ok(saved) => preferences(saved),
         Err(error) => {
             tracing::error!(error = %error, "Read notification preferences");
             web::error(
@@ -71,15 +80,18 @@ async fn read(State(handler): State<Arc<PreferencesHandler>>, viewer: Viewer) ->
     }
 }
 
-fn requested_setting(body: &[u8]) -> Option<bool> {
+fn requested_change(body: &[u8]) -> Option<PreferenceChange> {
     let mut decoder = serde_json::Deserializer::from_slice(body);
     let value = Value::deserialize(&mut decoder).ok()?;
     if !value.is_object() {
         return None;
     }
-    serde_json::from_value::<PreferencesUpdate>(value)
-        .ok()?
-        .article_emails
+    let update = serde_json::from_value::<PreferencesUpdate>(value).ok()?;
+    let change = PreferenceChange {
+        article_emails: update.article_emails,
+        reminder_emails: update.reminder_emails,
+    };
+    (change != PreferenceChange::default()).then_some(change)
 }
 
 async fn update(
@@ -93,22 +105,24 @@ async fn update(
     let requested = web::read_body(body, MAX_PREFERENCES_BODY)
         .await
         .ok()
-        .and_then(|bytes| requested_setting(&bytes));
-    let Some(on) = requested else {
+        .and_then(|bytes| requested_change(&bytes));
+    let Some(change) = requested else {
         return web::error(StatusCode::BAD_REQUEST, INVALID_UPDATE);
     };
-    if let Err(error) = handler
+    match handler
         .store
-        .set_article_emails(account_id, clerk_user_id, on)
+        .change_preferences(account_id, clerk_user_id, change)
         .await
     {
-        tracing::error!(error = %error, "Save notification preferences");
-        return web::error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "could not save notification settings",
-        );
+        Ok(saved) => preferences(saved),
+        Err(error) => {
+            tracing::error!(error = %error, "Save notification preferences");
+            web::error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not save notification settings",
+            )
+        }
     }
-    preferences(on)
 }
 
 #[cfg(test)]
@@ -126,23 +140,26 @@ mod tests {
 
     #[derive(Default)]
     struct FakeStore {
-        saved: Mutex<Option<(String, bool)>>,
+        saved: Mutex<Option<(String, PreferenceChange)>>,
     }
 
     #[async_trait]
     impl PreferenceStore for FakeStore {
-        async fn article_emails(&self, _: Uuid) -> anyhow::Result<bool> {
-            Ok(false)
+        async fn preferences(&self, _: Uuid) -> anyhow::Result<Preferences> {
+            Ok(Preferences::default())
         }
 
-        async fn set_article_emails(
+        async fn change_preferences(
             &self,
             _: Uuid,
             clerk_user_id: &str,
-            on: bool,
-        ) -> anyhow::Result<()> {
-            *self.saved.lock().unwrap() = Some((clerk_user_id.to_string(), on));
-            Ok(())
+            change: PreferenceChange,
+        ) -> anyhow::Result<Preferences> {
+            *self.saved.lock().unwrap() = Some((clerk_user_id.to_string(), change));
+            Ok(Preferences {
+                article_emails: change.article_emails.unwrap_or(false),
+                reminder_emails: change.reminder_emails.unwrap_or(true),
+            })
         }
     }
 
@@ -173,10 +190,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn preferences_default_to_off() {
+    async fn only_reminder_emails_start_on() {
         let (status, body) = call(Arc::default(), "GET", "", true).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(body, "{\"article_emails\":false}\n");
+        assert_eq!(
+            body,
+            "{\"article_emails\":false,\"reminder_emails\":true}\n"
+        );
     }
 
     #[tokio::test]
@@ -186,8 +206,27 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
             *store.saved.lock().unwrap(),
-            Some(("user_123".to_string(), true))
+            Some((
+                "user_123".to_string(),
+                PreferenceChange {
+                    article_emails: Some(true),
+                    reminder_emails: None,
+                }
+            ))
         );
+    }
+
+    #[tokio::test]
+    async fn reminder_emails_turn_off_alone() {
+        let store = Arc::new(FakeStore::default());
+        let (status, body) = call(store.clone(), "PUT", r#"{"reminder_emails":false}"#, true).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            body,
+            "{\"article_emails\":false,\"reminder_emails\":false}\n"
+        );
+        let saved = store.saved.lock().unwrap().clone().unwrap().1;
+        assert_eq!(saved.article_emails, None);
     }
 
     #[tokio::test]

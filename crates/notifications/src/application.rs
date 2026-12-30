@@ -1,3 +1,5 @@
+pub(crate) mod reminders;
+
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -6,8 +8,8 @@ use rt_core::accounts::EmailDirectory;
 use uuid::Uuid;
 
 use crate::domain::{
-    DEFAULT_DIGEST_WINDOW, DigestArticle, DigestResult, MAX_DIGEST_ARTICLES, digest_body,
-    digest_subject,
+    DEFAULT_DIGEST_WINDOW, DigestArticle, DigestResult, MAX_DIGEST_ARTICLES, PreferenceChange,
+    Preferences, digest_body, digest_subject,
 };
 
 #[async_trait]
@@ -17,13 +19,13 @@ pub trait EmailSender: Send + Sync {
 
 #[async_trait]
 pub trait PreferenceStore: Send + Sync {
-    async fn article_emails(&self, account_id: Uuid) -> anyhow::Result<bool>;
-    async fn set_article_emails(
+    async fn preferences(&self, account_id: Uuid) -> anyhow::Result<Preferences>;
+    async fn change_preferences(
         &self,
         account_id: Uuid,
         clerk_user_id: &str,
-        on: bool,
-    ) -> anyhow::Result<()>;
+        change: PreferenceChange,
+    ) -> anyhow::Result<Preferences>;
 }
 
 #[async_trait]

@@ -329,6 +329,9 @@ variable, not a grep across every migration file.
   `https://www.realtalkrealestate.com` on both the api and the articles worker:
   `api.realtalkrealestate.com` has no DNS record, so links built from
   `BASE_URL` don't load.
+- Reminder emails run inside the api service, once a minute, and need `SITE_URL`
+  for their links. Without it the api logs a warning at startup and sends none.
+  They also use the Resend settings the api already has.
 
 ## 12. Editor MCP
 

@@ -1,9 +1,20 @@
+pub(crate) mod reminders;
+
 use async_trait::async_trait;
 use rt_core::db;
-use sqlx::PgPool;
+use sqlx::postgres::PgRow;
+use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use crate::application::{DigestRecipients, PreferenceStore};
+use crate::domain::{PreferenceChange, Preferences};
+
+fn preferences_of(row: &PgRow) -> Result<Preferences, sqlx::Error> {
+    Ok(Preferences {
+        article_emails: row.try_get("article_emails")?,
+        reminder_emails: row.try_get("reminder_emails")?,
+    })
+}
 
 pub struct PostgresPreferenceStore {
     pool: PgPool,
@@ -14,39 +25,46 @@ impl PostgresPreferenceStore {
         Self { pool }
     }
 
-    async fn read_article_emails(&self, account_id: Uuid) -> Result<bool, sqlx::Error> {
+    async fn read_preferences(&self, account_id: Uuid) -> Result<Preferences, sqlx::Error> {
         let mut tx = db::user_tx(&self.pool, account_id).await?;
-        let on: Option<bool> = sqlx::query_scalar(
-            "SELECT article_emails FROM app.notification_preferences WHERE account_id = $1",
+        let row = sqlx::query(
+            "SELECT article_emails, reminder_emails
+             FROM app.notification_preferences WHERE account_id = $1",
         )
         .bind(account_id)
         .fetch_optional(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(on.unwrap_or(false))
+        row.as_ref()
+            .map_or_else(|| Ok(Preferences::default()), preferences_of)
     }
 
-    async fn save_article_emails(
+    async fn save_preferences(
         &self,
         account_id: Uuid,
         clerk_user_id: &str,
-        on: bool,
-    ) -> Result<(), sqlx::Error> {
+        change: PreferenceChange,
+    ) -> Result<Preferences, sqlx::Error> {
         let mut tx = db::user_tx(&self.pool, account_id).await?;
-        sqlx::query(
-            "INSERT INTO app.notification_preferences (account_id, clerk_user_id, article_emails)
-             VALUES ($1, $2, $3)
+        let row = sqlx::query(
+            "INSERT INTO app.notification_preferences AS p
+                 (account_id, clerk_user_id, article_emails, reminder_emails)
+             VALUES ($1, $2, COALESCE($3, false), COALESCE($4, true))
              ON CONFLICT (account_id) DO UPDATE
-             SET article_emails = EXCLUDED.article_emails,
+             SET article_emails = COALESCE($3, p.article_emails),
+                 reminder_emails = COALESCE($4, p.reminder_emails),
                  clerk_user_id = EXCLUDED.clerk_user_id,
-                 updated_at = now()",
+                 updated_at = now()
+             RETURNING article_emails, reminder_emails",
         )
         .bind(account_id)
         .bind(clerk_user_id)
-        .bind(on)
-        .execute(&mut *tx)
+        .bind(change.article_emails)
+        .bind(change.reminder_emails)
+        .fetch_one(&mut *tx)
         .await?;
-        tx.commit().await
+        tx.commit().await?;
+        preferences_of(&row)
     }
 
     async fn list_recipients(&self) -> Result<Vec<String>, sqlx::Error> {
@@ -66,21 +84,21 @@ impl PostgresPreferenceStore {
 
 #[async_trait]
 impl PreferenceStore for PostgresPreferenceStore {
-    async fn article_emails(&self, account_id: Uuid) -> anyhow::Result<bool> {
-        self.read_article_emails(account_id)
+    async fn preferences(&self, account_id: Uuid) -> anyhow::Result<Preferences> {
+        self.read_preferences(account_id)
             .await
-            .map_err(|error| anyhow::anyhow!("read article email preference: {error}"))
+            .map_err(|error| anyhow::anyhow!("read notification preferences: {error}"))
     }
 
-    async fn set_article_emails(
+    async fn change_preferences(
         &self,
         account_id: Uuid,
         clerk_user_id: &str,
-        on: bool,
-    ) -> anyhow::Result<()> {
-        self.save_article_emails(account_id, clerk_user_id, on)
+        change: PreferenceChange,
+    ) -> anyhow::Result<Preferences> {
+        self.save_preferences(account_id, clerk_user_id, change)
             .await
-            .map_err(|error| anyhow::anyhow!("save article email preference: {error}"))
+            .map_err(|error| anyhow::anyhow!("save notification preferences: {error}"))
     }
 }
 
