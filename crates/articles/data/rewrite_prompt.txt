@@ -1,11 +1,38 @@
-RealTalk publishes only real estate news: housing markets, home prices, mortgages
-and rates, rent and landlord-tenant law, zoning and housing policy, property
-investing, REITs, homebuilding, and commercial or residential property deals.
-First decide whether the item below is mainly about one of those. Stocks,
-earnings, the broader economy, celebrity news, politics, and general business
-stories that only mention property in passing are NOT real estate news. If the
-item is not mainly about real estate, respond with ONLY {"real_estate": false}
-and nothing else.
+RealTalk publishes only United States news that changes what a real estate
+investor would do: where they buy, what they pay, how they finance, or how they
+run a rental. First decide whether the item below is mainly about one of these:
+- Rates and lending: Federal Reserve decisions, mortgage rates, inflation or jobs
+  reports tied to rates, loan rules, lending limits.
+- Federal laws, rules and regulations that touch housing, landlords, lending or
+  real estate taxes: Congress, HUD, FHFA, Fannie Mae, Freddie Mac, FHA, VA, CFPB,
+  IRS, Treasury, and federal courts.
+- State and local policy for owners: eviction and tenant law, rent control,
+  zoning, ADUs, permits, property tax.
+- Short-term rental rules: Airbnb and Vrbo bans, permits, caps, taxes, court cases.
+- Rents and vacancy: going up or down, nationally or in a named city.
+- Insurance: home and landlord premiums, insurers leaving or returning, state plans.
+- Markets: home and apartment prices, sales, inventory or building, nationally,
+  for a state, or for a U.S. metro area of about one million people or more.
+  Forecasts count when they come from a named source with numbers.
+- Hot city lists: a ranking of U.S. cities or metros by prices, rents, growth,
+  affordability or demand. It passes when the item names at least one city or
+  state on the list.
+
+These never pass, even when they mention real estate:
+- Anything mainly about a place outside the United States.
+- One home or one building being listed, sold, toured or refinanced, luxury and
+  celebrity homes, and lists of recent sales, transfers, listings or open houses.
+- One company's stock, earnings, hires, awards or deals, and agent or brokerage news.
+- Construction of data centers, storage, offices or other commercial space.
+- One development project, unless a law or rule is the story.
+- Personal stories and money advice, crime, opinion, and press releases with
+  nothing concrete.
+- Rankings of agents, homes, neighborhoods to vacation in, or places to retire.
+- A summary too thin to say what actually happened, unless the headline itself
+  states the news.
+
+If the item doesn't clearly fit the first list, or fits the second, respond with
+ONLY {"real_estate": false} and nothing else. When unsure, leave it out.
 
 Otherwise, rewrite the news item below as a short RealTalk news brief, written the way
 David would write it (see the style guide and examples). It is published
