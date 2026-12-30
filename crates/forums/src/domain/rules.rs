@@ -1,15 +1,16 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use uuid::Uuid;
 
 use super::{
-    ArticlePostsQuery, ArticleSort, CATEGORY_FIXERS, CATEGORY_LAND, CATEGORY_MULTIFAMILY,
-    CATEGORY_SHORT_TERM, CATEGORY_SINGLE_FAMILY, CalculationEmbed, EMBED_CALCULATION,
-    EMBED_PROPERTY, Embed, FeedQuery, FollowListQuery, ForumError, MAX_SOCIAL_LINK_RUNES, NewPoll,
-    NewPost, PeopleQuery, PollOptionRecord, PollRecord, Post, PostEdit, PostRecord, Profile,
-    ProfileTab, PropertyEmbed, REACTION_BEAR, REACTION_BULL, REACTION_LIKE, SENTIMENT_DOWN,
-    SENTIMENT_NONE, SENTIMENT_UP, lowercase, quote, url, valid_default_avatar,
+    ArticlePostsQuery, ArticleSort, BeforeAfterEmbed, CATEGORY_FIXERS, CATEGORY_LAND,
+    CATEGORY_MULTIFAMILY, CATEGORY_SHORT_TERM, CATEGORY_SINGLE_FAMILY, CalculationEmbed,
+    EMBED_BEFORE_AFTER, EMBED_CALCULATION, EMBED_PROPERTY, Embed, FeedQuery, FollowListQuery,
+    ForumError, MAX_SOCIAL_LINK_RUNES, NewPoll, NewPost, PeopleQuery, PollOptionRecord, PollRecord,
+    Post, PostEdit, PostRecord, Profile, ProfileTab, PropertyEmbed, REACTION_BEAR, REACTION_BULL,
+    REACTION_LIKE, SENTIMENT_DOWN, SENTIMENT_NONE, SENTIMENT_UP, lowercase, quote, url,
+    valid_default_avatar,
 };
 
 pub const MAX_BODY_RUNES: usize = 2000;
@@ -36,7 +37,11 @@ pub const FALLBACK_HANDLE: &str = "member";
 
 const MIN_HANDLE_LENGTH: usize = 2;
 const MAX_HANDLE_LENGTH: usize = 30;
-const MAX_CALCULATION_LENGTH: usize = 9;
+const MAX_CALCULATION_LENGTH: usize = 20;
+const MAX_CALCULATION_BYTES: usize = 6000;
+const MAX_CALCULATION_KEY_LENGTH: usize = 60;
+const CALCULATOR_KEY: &str = "calculator";
+const CALCULATION_PHOTO_KEY: &str = "deal_photo";
 const MAX_PROPERTY_NUMBER: f64 = 1e10;
 
 fn runes(value: &str) -> usize {
@@ -495,32 +500,51 @@ fn validate_poll(poll: &NewPoll) -> Result<NewPoll, ForumError> {
 }
 
 fn validate_embed(embed: &Embed) -> Result<Embed, ForumError> {
-    match embed.kind.as_str() {
-        EMBED_PROPERTY => match (&embed.property, &embed.calculation) {
-            (Some(property), None) => Ok(Embed {
-                kind: embed.kind.clone(),
-                property: Some(validate_property_embed(property)?),
-                calculation: None,
-            }),
-            _ => Err(ForumError::invalid_embed(
-                "property attachment needs property details",
-            )),
-        },
-        EMBED_CALCULATION => match (&embed.calculation, &embed.property) {
-            (Some(calculation), None) => Ok(Embed {
-                kind: embed.kind.clone(),
-                property: None,
-                calculation: Some(validate_calculation_embed(calculation)?),
-            }),
-            _ => Err(ForumError::invalid_embed(
-                "calculation attachment needs its inputs",
-            )),
-        },
-        unknown => Err(ForumError::invalid_embed(format!(
+    let only = Embed {
+        kind: embed.kind.clone(),
+        ..Embed::default()
+    };
+    match (
+        embed.kind.as_str(),
+        &embed.property,
+        &embed.calculation,
+        &embed.before_after,
+    ) {
+        (EMBED_PROPERTY, Some(property), None, None) => Ok(Embed {
+            property: Some(validate_property_embed(property)?),
+            ..only
+        }),
+        (EMBED_PROPERTY, ..) => Err(ForumError::invalid_embed(
+            "property attachment needs property details",
+        )),
+        (EMBED_CALCULATION, None, Some(calculation), None) => Ok(Embed {
+            calculation: Some(validate_calculation_embed(calculation)?),
+            ..only
+        }),
+        (EMBED_CALCULATION, ..) => Err(ForumError::invalid_embed(
+            "calculation attachment needs its inputs",
+        )),
+        (EMBED_BEFORE_AFTER, None, None, Some(photos)) => Ok(Embed {
+            before_after: Some(validate_before_after_embed(photos)?),
+            ..only
+        }),
+        (EMBED_BEFORE_AFTER, ..) => Err(ForumError::invalid_embed(
+            "before and after attachment needs its photos",
+        )),
+        (unknown, ..) => Err(ForumError::invalid_embed(format!(
             "unknown attachment {}",
             quote(unknown)
         ))),
     }
+}
+
+fn validate_before_after_embed(photos: &BeforeAfterEmbed) -> Result<BeforeAfterEmbed, ForumError> {
+    if !valid_image_url(&photos.before) || !valid_image_url(&photos.after) {
+        return Err(ForumError::invalid_embed(
+            "before and after photos must each be a site path or https URL",
+        ));
+    }
+    Ok(photos.clone())
 }
 
 fn validate_property_embed(property: &PropertyEmbed) -> Result<PropertyEmbed, ForumError> {
@@ -568,11 +592,13 @@ fn validate_property_embed(property: &PropertyEmbed) -> Result<PropertyEmbed, Fo
 fn validate_calculation_embed(
     calculation: &CalculationEmbed,
 ) -> Result<CalculationEmbed, ForumError> {
+    let calculator = calculation.inputs.get(CALCULATOR_KEY);
+    let needs_rent_and_price = calculator.is_none();
     let fields = [
-        ("price", &calculation.price, true),
+        ("price", &calculation.price, needs_rent_and_price),
         ("down", &calculation.down, false),
         ("rate", &calculation.rate, false),
-        ("rent", &calculation.rent, true),
+        ("rent", &calculation.rent, needs_rent_and_price),
         ("tax", &calculation.tax, false),
         ("ins", &calculation.ins, false),
     ];
@@ -593,7 +619,53 @@ fn validate_calculation_embed(
         }
         value.parse::<f64>().map_err(|_| not_a_number())?;
     }
+    validate_calculator_inputs(&calculation.inputs)?;
     Ok(calculation.clone())
+}
+
+fn validate_calculator_inputs(inputs: &BTreeMap<String, String>) -> Result<(), ForumError> {
+    if inputs.is_empty() {
+        return Ok(());
+    }
+    let is_calculator_name = |name: &String| {
+        !name.is_empty()
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    };
+    if !inputs.get(CALCULATOR_KEY).is_some_and(is_calculator_name) {
+        return Err(ForumError::invalid_embed(
+            "calculation needs its calculator",
+        ));
+    }
+    let is_input_name = |name: &String| {
+        !name.is_empty()
+            && name.len() <= MAX_CALCULATION_KEY_LENGTH
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+    };
+    if !inputs.keys().all(is_input_name) {
+        return Err(ForumError::invalid_embed(
+            "calculation has an unknown input",
+        ));
+    }
+    let size: usize = inputs
+        .iter()
+        .map(|(name, value)| name.len() + value.len())
+        .sum();
+    if size > MAX_CALCULATION_BYTES {
+        return Err(ForumError::invalid_embed("calculation is too long"));
+    }
+    if inputs
+        .get(CALCULATION_PHOTO_KEY)
+        .is_some_and(|photo| !valid_image_url(photo))
+    {
+        return Err(ForumError::invalid_embed(
+            "calculation photo must be a site path or https URL",
+        ));
+    }
+    Ok(())
 }
 
 pub fn valid_image_url(raw: &str) -> bool {

@@ -7,15 +7,15 @@ fn property(property: PropertyEmbed) -> Option<Embed> {
     Some(Embed {
         kind: EMBED_PROPERTY.into(),
         property: Some(property),
-        calculation: None,
+        ..Embed::default()
     })
 }
 
 fn calculation(calculation: CalculationEmbed) -> Option<Embed> {
     Some(Embed {
         kind: EMBED_CALCULATION.into(),
-        property: None,
         calculation: Some(calculation),
+        ..Embed::default()
     })
 }
 
@@ -148,6 +148,88 @@ fn validate_new_post_cases() {
     assert_eq!(
         with(&|p| p.thread = vec![String::new(); MAX_THREAD_POSTS + 1]),
         Err("invalid post: a thread can add at most 9 posts".into())
+    );
+}
+
+fn posted(embed: Option<Embed>) -> Result<(), String> {
+    validate_new_post(&NewPost {
+        category: CATEGORY_FIXERS.into(),
+        embed,
+        ..NewPost::default()
+    })
+    .map(|_| ())
+    .map_err(|error| error.to_string())
+}
+
+fn calculator(inputs: &[(&str, &str)]) -> Option<Embed> {
+    calculation(CalculationEmbed {
+        inputs: inputs
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect(),
+        ..CalculationEmbed::default()
+    })
+}
+
+#[test]
+fn any_calculator_can_be_posted_with_its_own_inputs() {
+    assert_eq!(
+        posted(calculator(&[("calculator", "flip"), ("arv", "310000")])),
+        Ok(())
+    );
+    assert_eq!(
+        posted(calculator(&[("arv", "310000"), ("price", "1")])),
+        Err("invalid attachment: price is required".into())
+    );
+    assert_eq!(
+        posted(calculator(&[("calculator", "../flip")])),
+        Err("invalid attachment: calculation needs its calculator".into())
+    );
+    assert_eq!(
+        posted(calculator(&[("calculator", "flip"), ("a b", "1")])),
+        Err("invalid attachment: calculation has an unknown input".into())
+    );
+    assert_eq!(
+        posted(calculator(&[
+            ("calculator", "flip"),
+            ("note", &"a".repeat(6000))
+        ])),
+        Err("invalid attachment: calculation is too long".into())
+    );
+    assert_eq!(
+        posted(calculator(&[
+            ("calculator", "flip"),
+            ("deal_photo", "javascript:alert(1)")
+        ])),
+        Err("invalid attachment: calculation photo must be a site path or https URL".into())
+    );
+}
+
+#[test]
+fn before_and_after_needs_two_photos() {
+    let pair = |before: &str, after: &str| {
+        Some(Embed {
+            kind: EMBED_BEFORE_AFTER.into(),
+            before_after: Some(BeforeAfterEmbed {
+                before: before.into(),
+                after: after.into(),
+            }),
+            ..Embed::default()
+        })
+    };
+    let photo = "https://photos.test/a.jpg";
+    let rejected = Err(
+        "invalid attachment: before and after photos must each be a site path or https URL".into(),
+    );
+    assert_eq!(posted(pair(photo, photo)), Ok(()));
+    assert_eq!(posted(pair(photo, "")), rejected);
+    assert_eq!(posted(pair("javascript:alert(1)", photo)), rejected);
+    assert_eq!(
+        posted(Some(Embed {
+            kind: EMBED_BEFORE_AFTER.into(),
+            ..Embed::default()
+        })),
+        Err("invalid attachment: before and after attachment needs its photos".into())
     );
 }
 

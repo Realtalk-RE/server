@@ -15,6 +15,7 @@ const ONE_OBJECT: &str = "request body must contain one JSON object";
 pub(crate) enum Shape {
     Scalar,
     Strings,
+    Named,
     Object(&'static [(&'static str, Shape)]),
 }
 
@@ -91,14 +92,8 @@ const PROPERTY_SHAPE: Shape = Shape::Object(&[
     ("date", Shape::Scalar),
 ]);
 
-const CALCULATION_SHAPE: Shape = Shape::Object(&[
-    ("price", Shape::Scalar),
-    ("down", Shape::Scalar),
-    ("rate", Shape::Scalar),
-    ("rent", Shape::Scalar),
-    ("tax", Shape::Scalar),
-    ("ins", Shape::Scalar),
-]);
+const BEFORE_AFTER_SHAPE: Shape =
+    Shape::Object(&[("before", Shape::Scalar), ("after", Shape::Scalar)]);
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -123,7 +118,8 @@ impl Request for CreatePostRequest {
             Shape::Object(&[
                 ("kind", Shape::Scalar),
                 ("property", PROPERTY_SHAPE),
-                ("calculation", CALCULATION_SHAPE),
+                ("calculation", Shape::Named),
+                ("before_after", BEFORE_AFTER_SHAPE),
             ]),
         ),
         (
@@ -231,6 +227,12 @@ fn normalize(value: Value, shape: &Shape) -> Option<Value> {
                     Value::Null => Value::String(String::new()),
                     other => other,
                 })
+                .collect(),
+        )),
+        (Shape::Named, Value::Object(members)) => Some(Value::Object(
+            members
+                .into_iter()
+                .filter(|(_, member)| !member.is_null())
                 .collect(),
         )),
         (Shape::Object(fields), Value::Object(members)) => {

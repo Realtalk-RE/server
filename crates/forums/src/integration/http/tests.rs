@@ -520,6 +520,29 @@ async fn create_post_decodes_the_composer() {
 }
 
 #[tokio::test]
+async fn create_post_keeps_every_calculator_input() {
+    let stub: Arc<Stub> = Arc::default();
+    let body = r#"{
+        "category": "fixers",
+        "embed": {"kind": "calculation", "calculation": {"calculator": "flip", "price": "180000", "arv": "310000", "rent": null}}
+    }"#;
+    let response = send(
+        &stub,
+        Some(Uuid::new_v4()),
+        Method::POST,
+        "/api/v1/posts",
+        body,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let created = stub.state().created.clone().unwrap();
+    let encoded = serde_json::to_value(created.embed.unwrap()).unwrap();
+    assert_eq!(encoded["calculation"]["calculator"], "flip");
+    assert_eq!(encoded["calculation"]["arv"], "310000");
+    assert_eq!(encoded["calculation"]["price"], "180000");
+}
+
+#[tokio::test]
 async fn request_bodies_are_strict() {
     let invalid = "invalid JSON request";
     let many = "request body must contain one JSON object";

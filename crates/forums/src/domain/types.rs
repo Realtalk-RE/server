@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize, Serializer};
 use uuid::Uuid;
@@ -26,6 +28,7 @@ pub type EmbedKind = String;
 
 pub const EMBED_PROPERTY: &str = "property";
 pub const EMBED_CALCULATION: &str = "calculation";
+pub const EMBED_BEFORE_AFTER: &str = "before_after";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ArticleSort {
@@ -138,6 +141,15 @@ pub struct CalculationEmbed {
     pub rent: String,
     pub tax: String,
     pub ins: String,
+    #[serde(flatten)]
+    pub inputs: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BeforeAfterEmbed {
+    pub before: String,
+    pub after: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -148,6 +160,8 @@ pub struct Embed {
     pub property: Option<PropertyEmbed>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub calculation: Option<CalculationEmbed>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before_after: Option<BeforeAfterEmbed>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
