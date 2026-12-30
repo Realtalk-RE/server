@@ -308,7 +308,7 @@ pub fn valid_listing() -> NewListing {
         bedrooms: 3,
         bathrooms: 2.0,
         property_type: "Single Family".into(),
-        listing_url: "https://www.redfin.com/AZ/Mesa/12-Main-St-85201/home/1".into(),
+        listing_url: "https://www.zillow.com/homedetails/12-Main-St-Mesa-AZ-85201/1_zpid/".into(),
         ..NewListing::default()
     }
 }
