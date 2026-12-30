@@ -21,11 +21,12 @@ use crate::application::{
 };
 use crate::domain::{
     Article, ArticleEdit, Block, EditAuthor, EditChannel, EditorialError, Image, Section, Status,
-    clean_edit, id_from_slug, query_value, read_minutes, relative_time, slug,
+    clean_edit, id_from_slug, query_value, read_minutes, relative_time, slug, slug_of,
 };
 
 const DEFAULT_LIST_LIMIT: i64 = 30;
 const REVIEW_LIST_LIMIT: i64 = 100;
+const SITEMAP_LIMIT: i64 = 10_000;
 const MAX_REVIEW_BYTES: usize = 1 << 10;
 const MAX_EDIT_BYTES: usize = 1 << 20;
 const MAX_PICTURE_REQUEST_BYTES: u64 = MAX_MIRRORED_IMAGE_BYTES as u64 + (1 << 20);
@@ -81,6 +82,7 @@ pub fn public_routes(handler: Arc<HttpHandler>) -> Router {
     let picture_path = format!("{ARTICLE_IMAGE_ROUTE}/{{*path}}");
     Router::new()
         .route("/api/v1/articles", get(articles))
+        .route("/api/v1/sitemap/articles", get(sitemap))
         .route("/api/v1/articles/{slug}", get(article))
         .route(&picture_root, get(missing_picture))
         .route(&picture_path, get(article_picture))
@@ -167,6 +169,32 @@ async fn articles(State(handler): State<Arc<HttpHandler>>) -> Response {
         .map(|article| article_view(article, now))
         .collect();
     web::json(StatusCode::OK, &json_object("articles", &views))
+}
+
+#[derive(Serialize)]
+struct SitemapView {
+    slug: String,
+    #[serde(serialize_with = "web::serialize_time")]
+    updated_at: DateTime<Utc>,
+}
+
+async fn sitemap(State(handler): State<Arc<HttpHandler>>) -> Response {
+    match handler.articles.list_for_sitemap(SITEMAP_LIMIT).await {
+        Ok(stories) => {
+            let views: Vec<SitemapView> = stories
+                .into_iter()
+                .map(|story| SitemapView {
+                    slug: slug_of(story.id, &story.headline),
+                    updated_at: story.updated_at,
+                })
+                .collect();
+            web::json(StatusCode::OK, &json_object("articles", &views))
+        }
+        Err(error) => {
+            tracing::error!(error = %format!("{error:#}"), "List articles for the sitemap");
+            web::error(StatusCode::INTERNAL_SERVER_ERROR, "could not load articles")
+        }
+    }
 }
 
 fn json_object<'a, T: Serialize>(

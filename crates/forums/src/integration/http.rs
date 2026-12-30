@@ -19,7 +19,8 @@ use super::request::{
 };
 use super::views::{
     FollowBody, NotificationsBody, PagedRepliesBody, PeopleBody, PostBody, PostView, PostsBody,
-    ProfileBody, PublicProfileBody, RepliesBody, notification_view, post_view,
+    ProfileBody, PublicProfileBody, RepliesBody, SitemapBody, SitemapThreadView, notification_view,
+    post_view,
 };
 use crate::application::ForumUseCases;
 use crate::domain::{ForumError, MAX_BANNER_BYTES, Post};
@@ -93,6 +94,7 @@ pub fn public_routes(handler: Arc<HttpHandler>) -> Router {
         .route("/api/v1/profiles/{handle}/followers", get(followers))
         .route("/api/v1/profiles/{handle}/following", get(following))
         .route("/api/v1/people", get(people))
+        .route("/api/v1/sitemap/posts", get(sitemap))
         .route("/api/v1/articles/{slug}/replies", get(article_replies))
         .with_state(handler)
 }
@@ -314,6 +316,18 @@ async fn replies(
         .map_err(failed("list replies"))?;
     let replies = handler.views(posts, viewer);
     Ok(web::json(StatusCode::OK, &RepliesBody { replies }))
+}
+
+async fn sitemap(State(handler): Handler) -> Reply {
+    let posts = handler
+        .forum
+        .sitemap_threads()
+        .await
+        .map_err(failed("list threads for the sitemap"))?
+        .into_iter()
+        .map(SitemapThreadView::from)
+        .collect();
+    Ok(web::json(StatusCode::OK, &SitemapBody { posts }))
 }
 
 async fn article_replies(

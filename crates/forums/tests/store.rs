@@ -227,6 +227,9 @@ async fn forum_store_end_to_end() {
         .await
         .unwrap();
     let replies = service.replies(None, post.id, 10).await.unwrap();
+    let listed = service.sitemap_threads().await.unwrap();
+    assert!(listed.iter().any(|thread| thread.id == post.id));
+    assert!(listed.iter().all(|thread| thread.id != attached.id));
     assert_eq!(replies.len(), 2);
     assert_eq!(replies[0].body, "Seller cut $12.5k.");
     assert_eq!(replies[1].id, reply.id);

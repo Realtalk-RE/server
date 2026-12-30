@@ -14,17 +14,20 @@ static SLUG_UNSAFE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("[^a-z0-9]+").expect("slug pattern"));
 
 pub fn slug(article: &Article) -> String {
-    let lowered: String = article
-        .headline
+    slug_of(article.id, &article.headline)
+}
+
+pub fn slug_of(id: Uuid, headline: &str) -> String {
+    let lowered: String = headline
         .chars()
         .map(|character| character.to_lowercase().next().unwrap_or(character))
         .collect();
     let spaced = SLUG_UNSAFE.replace_all(&lowered, " ");
     let words: Vec<&str> = spaced.split_whitespace().take(MAX_SLUG_WORDS).collect();
     if words.is_empty() {
-        return article.id.to_string();
+        return id.to_string();
     }
-    format!("{}-{}", words.join("-"), article.id)
+    format!("{}-{}", words.join("-"), id)
 }
 
 pub fn id_from_slug(slug: &str) -> Option<Uuid> {

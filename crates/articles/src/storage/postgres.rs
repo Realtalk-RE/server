@@ -9,7 +9,8 @@ use uuid::Uuid;
 
 use crate::application::{ArticleReader, ArticleStore, EditorialStore};
 use crate::domain::{
-    Article, ArticleEdit, EditAuthor, EditChannel, Revision, Section, Status, decode_body,
+    Article, ArticleEdit, EditAuthor, EditChannel, Revision, Section, SitemapStory, Status,
+    decode_body,
 };
 
 macro_rules! article_columns {
@@ -209,6 +210,34 @@ impl ArticleReader for PostgresArticleStore {
             .map(article_from_row)
             .transpose()
             .context("get published article")
+    }
+
+    async fn list_for_sitemap(&self, limit: i64) -> anyhow::Result<Vec<SitemapStory>> {
+        let rows = sqlx::query(
+            "SELECT a.id, a.headline,
+		        GREATEST(a.published_at,
+		                 (SELECT max(r.created_at) FROM app.article_revisions r WHERE r.article_id = a.id)
+		        ) AS updated_at
+		 FROM app.articles a
+		 WHERE a.status = $1
+		 ORDER BY a.published_at DESC
+		 LIMIT $2",
+        )
+        .bind(Status::Published.as_str())
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
+        .context("list articles for the sitemap")?;
+        rows.iter()
+            .map(|row| {
+                Ok(SitemapStory {
+                    id: row.try_get("id")?,
+                    headline: row.try_get("headline")?,
+                    updated_at: row.try_get("updated_at")?,
+                })
+            })
+            .collect::<Result<_, sqlx::Error>>()
+            .context("scan sitemap article")
     }
 }
 

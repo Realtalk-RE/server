@@ -9,7 +9,7 @@ use tower::ServiceExt;
 
 use super::*;
 use crate::application::Editors;
-use crate::domain::{ReviewConfig, Revision};
+use crate::domain::{ReviewConfig, Revision, SitemapStory};
 
 #[derive(Default)]
 struct Reader {
@@ -28,6 +28,20 @@ impl ArticleReader for Reader {
     async fn get_published(&self, id: Uuid) -> anyhow::Result<Option<Article>> {
         anyhow::ensure!(!self.fail, "boom");
         Ok(self.articles.iter().find(|item| item.id == id).cloned())
+    }
+
+    async fn list_for_sitemap(&self, limit: i64) -> anyhow::Result<Vec<SitemapStory>> {
+        assert_eq!(limit, 10_000);
+        anyhow::ensure!(!self.fail, "boom");
+        Ok(self
+            .articles
+            .iter()
+            .map(|item| SitemapStory {
+                id: item.id,
+                headline: item.headline.clone(),
+                updated_at: item.published_at,
+            })
+            .collect())
     }
 }
 
@@ -190,6 +204,38 @@ async fn send(
 
 fn parsed(body: &[u8]) -> Value {
     serde_json::from_slice(body).unwrap()
+}
+
+#[tokio::test]
+async fn the_sitemap_lists_slugs_and_update_times() {
+    let id = Uuid::new_v4();
+    let article = Article {
+        id,
+        headline: "Rents rise".to_string(),
+        published_at: "2026-03-04T05:06:07Z".parse().unwrap(),
+        ..Article::default()
+    };
+    for (fail, expected) in [
+        (false, StatusCode::OK),
+        (true, StatusCode::INTERNAL_SERVER_ERROR),
+    ] {
+        let router = public_routes(Arc::new(HttpHandler::new(Arc::new(Reader {
+            articles: vec![article.clone()],
+            fail,
+        }))));
+        let path = "/api/v1/sitemap/articles";
+        let (status, _, body) = send(router, "GET", path, None, "", Vec::new()).await;
+        assert_eq!(status, expected);
+        if !fail {
+            assert_eq!(
+                parsed(&body),
+                json!({"articles": [{
+                    "slug": format!("rents-rise-{id}"),
+                    "updated_at": "2026-03-04T05:06:07Z"
+                }]})
+            );
+        }
+    }
 }
 
 #[tokio::test]

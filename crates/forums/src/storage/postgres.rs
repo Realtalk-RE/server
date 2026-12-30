@@ -945,6 +945,35 @@ impl ForumStore for PostgresForumStore {
         self.list("list replies", viewer, query).await
     }
 
+    async fn list_answered_threads(&self, limit: i64) -> Result<Vec<SitemapThread>, ForumError> {
+        let read = async {
+            let mut tx = self.viewer_tx(None).await?;
+            let rows = sqlx::query(
+                "SELECT p.id, GREATEST(p.updated_at, max(c.updated_at)) AS updated_at
+				 FROM app.posts p
+				 JOIN app.posts c ON c.parent_id = p.id
+				 WHERE p.parent_id IS NULL AND p.article_id IS NULL AND p.episode_id IS NULL
+				 GROUP BY p.id
+				 ORDER BY p.created_at DESC, p.id DESC
+				 LIMIT $1",
+            )
+            .bind(limit)
+            .fetch_all(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            rows.iter()
+                .map(|row| {
+                    Ok(SitemapThread {
+                        id: row.try_get("id")?,
+                        updated_at: row.try_get("updated_at")?,
+                    })
+                })
+                .collect::<Result<_, sqlx::Error>>()
+        };
+        read.await
+            .map_err(|error| TxError::Sql(error).wrap("list threads for the sitemap"))
+    }
+
     async fn list_article_posts(
         &self,
         viewer: Option<Uuid>,

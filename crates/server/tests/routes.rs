@@ -119,6 +119,7 @@ const OPTIONAL: &[(&str, &str)] = &[
     ("GET", "/api/v1/profiles/{x}"),
     ("GET", "/api/v1/profiles/{x}/followers"),
     ("GET", "/api/v1/profiles/{x}/following"),
+    ("GET", "/api/v1/sitemap/posts"),
     ("GET", "/api/v1/traffic/summary"),
     ("POST", "/api/v1/traffic/visit"),
 ];
@@ -156,6 +157,7 @@ const OPEN: &[(&str, &str)] = &[
     ("GET", "/api/v1/profiles/{x}/town"),
     ("GET", "/api/v1/rents"),
     ("GET", "/api/v1/shared-deals/{x}"),
+    ("GET", "/api/v1/sitemap/articles"),
     ("POST", "/api/v1/stripe/webhook"),
     ("GET", "/api/v1/videos"),
     ("GET", "/health"),

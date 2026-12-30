@@ -230,6 +230,10 @@ impl ForumUseCases for ForumService {
             .await
     }
 
+    async fn sitemap_threads(&self) -> Outcome<Vec<SitemapThread>> {
+        self.store.list_answered_threads(SITEMAP_LIMIT).await
+    }
+
     async fn article_replies(
         &self,
         viewer: Option<Uuid>,

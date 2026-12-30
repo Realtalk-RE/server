@@ -15,7 +15,7 @@ pub use body::{decode_body, encode_body, stack_sections};
 pub use edit::clean_edit;
 pub use filter::{canonical_url, is_blocked, mentions_real_estate, same_story, title_words};
 pub use gourl::{GoUrl, path_escape, query_value};
-pub use presentation::{id_from_slug, read_minutes, relative_time, slug};
+pub use presentation::{id_from_slug, read_minutes, relative_time, slug, slug_of};
 pub use review::ReviewConfig;
 pub use sources::{SOURCE_KIND_FEED, SOURCE_KIND_X_LIST, Source, feed_sources};
 pub use story::{CITATION_HEADING, citation, clip, ground, with_citation};
@@ -163,6 +163,13 @@ pub struct Article {
     pub body: Vec<Section>,
     pub status: Status,
     pub published_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SitemapStory {
+    pub id: Uuid,
+    pub headline: String,
+    pub updated_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

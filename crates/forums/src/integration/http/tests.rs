@@ -173,6 +173,12 @@ impl ForumUseCases for Stub {
     async fn replies(&self, _: Option<Uuid>, _: Uuid, _: i64) -> Outcome<Vec<Post>> {
         self.outcome(Vec::new())
     }
+    async fn sitemap_threads(&self) -> Outcome<Vec<SitemapThread>> {
+        self.outcome(vec![SitemapThread {
+            id: Uuid::nil(),
+            updated_at: fixed_now(),
+        }])
+    }
     async fn article_replies(
         &self,
         viewer: Option<Uuid>,
@@ -434,6 +440,26 @@ async fn writes_require_authentication() {
             "{\"error\":\"authentication required\"}\n"
         );
     }
+}
+
+#[tokio::test]
+async fn the_sitemap_lists_threads_and_update_times() {
+    let response = send(
+        &Arc::default(),
+        None,
+        Method::GET,
+        "/api/v1/sitemap/posts",
+        "",
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        body_json(response).await,
+        json!({"posts": [{
+            "id": Uuid::nil().to_string(),
+            "updated_at": serde_json::to_value(fixed_now()).unwrap()
+        }]})
+    );
 }
 
 #[tokio::test]

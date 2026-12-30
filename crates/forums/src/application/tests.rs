@@ -145,6 +145,9 @@ impl ForumStore for StoreStub {
         self.state().reply_limit = limit;
         Ok(Vec::new())
     }
+    async fn list_answered_threads(&self, _: i64) -> Outcome<Vec<SitemapThread>> {
+        Ok(Vec::new())
+    }
     async fn list_article_posts(
         &self,
         _: Option<Uuid>,

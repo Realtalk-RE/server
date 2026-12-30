@@ -212,6 +212,10 @@ New articles land as `published` and show in `GET /api/v1/articles` right
 away. Editors (`ARTICLE_EDITOR_EMAILS`) can unpublish or reject a story on
 the web app's `/review` page.
 
+`GET /api/v1/sitemap/articles` and `GET /api/v1/sitemap/posts` list up to
+10,000 published articles and answered forum threads, newest first, with the
+time each last changed. The web app builds `/sitemap.xml` from them.
+
 ## 8. The creators-worker service (cron)
 
 An optional Railway service that fills `GET /api/v1/feed/creators` from the

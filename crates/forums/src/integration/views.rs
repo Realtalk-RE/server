@@ -3,7 +3,9 @@ use rt_core::web::serialize_time;
 use serde::{Serialize, Serializer};
 use uuid::Uuid;
 
-use crate::domain::{Embed, FollowState, Member, Notification, Poll, Post, Profile, PublicProfile};
+use crate::domain::{
+    Embed, FollowState, Member, Notification, Poll, Post, Profile, PublicProfile, SitemapThread,
+};
 
 #[derive(Serialize)]
 pub(crate) struct ProfileView {
@@ -327,6 +329,27 @@ pub(crate) struct PostBody {
 #[derive(Serialize)]
 pub(crate) struct PostsBody {
     pub(crate) posts: Vec<PostView>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct SitemapThreadView {
+    id: String,
+    #[serde(serialize_with = "serialize_time")]
+    updated_at: DateTime<Utc>,
+}
+
+impl From<SitemapThread> for SitemapThreadView {
+    fn from(thread: SitemapThread) -> Self {
+        Self {
+            id: thread.id.to_string(),
+            updated_at: thread.updated_at,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct SitemapBody {
+    pub(crate) posts: Vec<SitemapThreadView>,
 }
 
 #[derive(Serialize)]

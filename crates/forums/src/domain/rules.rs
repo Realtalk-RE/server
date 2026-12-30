@@ -24,6 +24,7 @@ pub const MAX_EMBED_TEXT_RUNES: usize = 300;
 pub const MAX_EMBED_URL_LENGTH: usize = 2048;
 pub const DEFAULT_LIST_LIMIT: i64 = 30;
 pub const MAX_LIST_LIMIT: i64 = 100;
+pub const SITEMAP_LIMIT: i64 = 10_000;
 pub const DEFAULT_PEOPLE_LIMIT: i64 = 20;
 pub const MAX_PEOPLE_LIMIT: i64 = 50;
 pub const MAX_PEOPLE_SEARCH_RUNES: usize = 50;

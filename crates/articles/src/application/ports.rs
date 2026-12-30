@@ -3,7 +3,7 @@ use rt_uploads::{MirrorError, ObjectError};
 use uuid::Uuid;
 
 use crate::domain::{
-    Article, ArticleEdit, EditAuthor, FeedItem, Revision, RewrittenArticle, Status,
+    Article, ArticleEdit, EditAuthor, FeedItem, Revision, RewrittenArticle, SitemapStory, Status,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -20,6 +20,7 @@ pub trait ArticleStore: Send + Sync {
 pub trait ArticleReader: Send + Sync {
     async fn list_published(&self, limit: i64) -> anyhow::Result<Vec<Article>>;
     async fn get_published(&self, id: Uuid) -> anyhow::Result<Option<Article>>;
+    async fn list_for_sitemap(&self, limit: i64) -> anyhow::Result<Vec<SitemapStory>>;
 }
 
 #[async_trait]

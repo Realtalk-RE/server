@@ -253,6 +253,12 @@ pub struct Post {
     pub poll: Option<Poll>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SitemapThread {
+    pub id: Uuid,
+    pub updated_at: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FeedQuery {
     pub category: Category,

@@ -5,7 +5,7 @@ use uuid::Uuid;
 use crate::domain::{
     ArticlePostsQuery, Banner, EpisodePostsQuery, FeedQuery, FollowListQuery, FollowState,
     ForumError, Member, NewPost, Notification, PeopleQuery, PollRecord, Post, PostEdit, PostRecord,
-    Profile, ProfileInput, PublicProfile,
+    Profile, ProfileInput, PublicProfile, SitemapThread,
 };
 
 type Outcome<T> = Result<T, ForumError>;
@@ -37,6 +37,7 @@ pub trait ForumStore: Send + Sync {
         parent_id: Uuid,
         limit: i64,
     ) -> Outcome<Vec<Post>>;
+    async fn list_answered_threads(&self, limit: i64) -> Outcome<Vec<SitemapThread>>;
     async fn list_article_posts(
         &self,
         viewer: Option<Uuid>,
@@ -118,6 +119,7 @@ pub trait ForumUseCases: Send + Sync {
         parent_id: Uuid,
         limit: i64,
     ) -> Outcome<Vec<Post>>;
+    async fn sitemap_threads(&self) -> Outcome<Vec<SitemapThread>>;
     async fn article_replies(
         &self,
         viewer: Option<Uuid>,

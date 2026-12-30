@@ -80,6 +80,10 @@ async fn every_article_query_runs() {
 
     assert!(store.set_status(id, Status::Published).await.unwrap());
     assert!(store.get_published(id).await.unwrap().is_some());
+    let listed = store.list_for_sitemap(10_000).await.unwrap();
+    let story = listed.iter().find(|story| story.id == id).expect("story");
+    assert_eq!(story.headline, "Rates hold");
+    assert!(story.updated_at >= revision.saved_at);
     let published = store.list_published(100).await.unwrap();
     assert!(published.iter().any(|found| found.id == id));
 
