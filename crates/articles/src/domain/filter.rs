@@ -54,7 +54,7 @@ const BLOCKED_PHRASES: [&str; 37] = [
     "latest real estate transactions",
 ];
 
-const REAL_ESTATE_EXACT: [&str; 66] = [
+const REAL_ESTATE_EXACT: [&str; 78] = [
     "real estate",
     "realty",
     "realtor",
@@ -121,6 +121,18 @@ const REAL_ESTATE_EXACT: [&str; 66] = [
     "hoa",
     "real estate agent",
     "brokerage",
+    "home insurance",
+    "insurance crisis",
+    "home buyer",
+    "home buyers",
+    "vrbo",
+    "fhfa",
+    "cfpb",
+    "respa",
+    "fastest-growing cities",
+    "fastest growing cities",
+    "hottest cities",
+    "best cities",
 ];
 
 const REAL_ESTATE_PREFIXES: [&str; 10] = [
@@ -261,6 +273,8 @@ mod tests {
             "Blackstone buys 3,000 apartments in Texas",
             "Foreclosures climb in Florida",
             "Office market vacancy hits a record",
+            "8 more states now at risk of a home insurance crisis",
+            "The 10 Fastest-Growing Cities in the U.S.",
         ] {
             assert!(mentions_real_estate(&item(title)), "{title}");
         }
